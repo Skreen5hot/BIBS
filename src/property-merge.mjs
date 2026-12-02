@@ -68,10 +68,14 @@ export function mergeObjectArray(elements, nodeId, requiredThreshold, inferValue
     });
   }
 
+  // §9.1 (C-022): these N objects are all non-null. A caller that also saw nulls at this
+  // position raises occurrences and nullCount; each edge's totalPopulation stays N.
   return {
     id: nodeId,
     kind: "object",
     occurrences: N,
+    nullCount: 0,
+    nullable: false,
     properties,
   };
 }

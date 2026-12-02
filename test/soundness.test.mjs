@@ -1,23 +1,19 @@
-// Soundness suite — §17.3 invariant 3, required since v1.3.2 (C-019):
-// "The original input validates against the emitted JSON Schema."
+// Soundness suite — required by §17.3 (C-020, strengthened in v1.4 by C-021 and C-022).
 //
-// Scope of the invariant: JSON input, default requiredThreshold (1.0), and no sampling.
-// (With a threshold below 1.0, or with sampling, a sound over-approximation is not promised.)
+// Invariant 3: "The original input validates against the emitted JSON Schema."
+//   Scope: JSON input, default requiredThreshold (1.0), no sampling. Within that scope it holds
+//   strictly — for primitives too, since v1.4 emits every observed kind (C-021).
+// Invariant 8 (C-022): every node's counts agree — see checkCounts below.
 //
-// Known gap (§22.6): the §8.3 lattice widens mixed primitives (boolean+integer → integer,
-// number+string → string), and JSON Schema's "integer"/"string" then reject the narrower values.
-// So invariant 3 holds STRUCTURALLY (objects, arrays, unions, nullability, required), checked
-// strictly below, and holds for primitives only up to widening — the corpus runs the validator in
-// "lattice" mode, where a primitive value also matches any wider primitive type, and separately
-// counts the strict failures so the gap stays visible.
-//
-// The validator below covers exactly the Draft 2020-12 keywords the §11.1 adapter emits:
+// The validator covers exactly the Draft 2020-12 keywords the §11.1 adapter emits:
 // type (string or array), properties, required, items, oneOf. Unknown keywords are ignored,
 // as Draft 2020-12 requires. It is dependency-free so the suite stays zero-network.
 //
 // Regression inputs:
-//   NSC-BIBS-2026-12-02-jsonschema-drops-nullable-objects — nullable object / array fields
+//   NSC-BIBS-2026-12-02-jsonschema-drops-nullable-objects — nullable object / array fields (C-019)
 //   nested Rule 3 — a mixed-kind property inside an array of objects collapsed to {type:"null"}
+//   widened primitives — [{"a":1},{"a":"x"}] gave {"type":"string"}, rejecting 1 (C-021)
+//   uneven null counting — object nodes excluded nulls from occurrences, arrays did not (C-022)
 import { assert, assertEqual } from './_assert.mjs';
 import { BIBSS } from '../src/bibss.mjs';
 
@@ -28,21 +24,18 @@ function typeOf(v) {
   if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'number';
   return typeof v; // 'string' | 'boolean' | 'object'
 }
-const RANK = { boolean: 1, integer: 2, number: 3, string: 4 };
-function typeMatches(v, t, lattice) {
+function typeMatches(v, t) {
   const actual = typeOf(v);
-  if (actual === t || (t === 'number' && actual === 'integer')) return true;
-  // lattice mode: a primitive value matches any primitive type the §8.3 lattice widens it to
-  return Boolean(lattice && RANK[actual] && RANK[t] && RANK[actual] < RANK[t]);
+  return actual === t || (t === 'number' && actual === 'integer');
 }
 /** Returns a list of error strings; empty means valid. */
-function validate(schema, v, path = '', lattice = false) {
+function validate(schema, v, path = '') {
   if (schema === true || schema === undefined) return [];
   if (schema === false) return [`${path}: false schema`];
   const errs = [];
   if (schema.type !== undefined) {
     const types = Array.isArray(schema.type) ? schema.type : [schema.type];
-    if (!types.some(t => typeMatches(v, t, lattice))) {
+    if (!types.some(t => typeMatches(v, t))) {
       errs.push(`${path || '/'}: ${JSON.stringify(v)?.slice(0, 40)} is not of type ${JSON.stringify(schema.type)}`);
       return errs;
     }
@@ -52,14 +45,14 @@ function validate(schema, v, path = '', lattice = false) {
       if (!Object.prototype.hasOwnProperty.call(v, k)) errs.push(`${path}: missing required "${k}"`);
     }
     for (const [k, sub] of Object.entries(schema.properties ?? {})) {
-      if (Object.prototype.hasOwnProperty.call(v, k)) errs.push(...validate(sub, v[k], `${path}/${k}`, lattice));
+      if (Object.prototype.hasOwnProperty.call(v, k)) errs.push(...validate(sub, v[k], `${path}/${k}`));
     }
   }
   if (Array.isArray(v) && schema.items !== undefined) {
-    v.forEach((el, i) => errs.push(...validate(schema.items, el, `${path}/${i}`, lattice)));
+    v.forEach((el, i) => errs.push(...validate(schema.items, el, `${path}/${i}`)));
   }
   if (schema.oneOf !== undefined) {
-    const passing = schema.oneOf.filter(s => validate(s, v, path, lattice).length === 0).length;
+    const passing = schema.oneOf.filter(s => validate(s, v, path).length === 0).length;
     if (passing !== 1) errs.push(`${path || '/'}: matches ${passing} oneOf branches, want exactly 1`);
   }
   return errs;
@@ -73,14 +66,48 @@ function validate(schema, v, path = '', lattice = false) {
   assert(validate({ type: 'object', required: ['a'] }, {}).length === 1, 'validator: required checked');
   assert(validate({ type: 'number' }, 3).length === 0, 'validator: integer is a number');
   assert(validate({ type: 'integer' }, 3.5).length === 1, 'validator: 3.5 is not an integer');
+  assert(validate({ type: 'integer' }, true).length === 1, 'validator: true is not an integer');
+  assert(validate({ type: 'string' }, 1).length === 1, 'validator: 1 is not a string');
   assert(validate({ oneOf: [{ type: 'integer' }, { type: 'number' }] }, 2).length === 1,
     'validator: oneOf rejects two matching branches');
   assert(validate({ oneOf: [{ type: 'string' }, { type: 'null' }] }, 1).length === 1,
     'validator: oneOf rejects zero matching branches');
-  assert(validate({ type: 'integer' }, true, '', true).length === 0, 'validator lattice: boolean widens to integer');
-  assert(validate({ type: 'boolean' }, 1, '', true).length === 1, 'validator lattice: integer does not narrow to boolean');
-  assert(validate({ type: 'string' }, null, '', true).length === 1, 'validator lattice: null is never widened');
-  assert(validate({ type: 'string' }, {}, '', true).length === 1, 'validator lattice: objects are never widened');
+}
+
+// ── Invariant 8 (C-022): counts agree on every node ──────────────────────────
+/** Returns a list of error strings for one CISM node tree; empty means consistent. */
+function checkCounts(node, errs = []) {
+  if (node === null) return errs;
+  const at = node.id;
+  if (!Number.isInteger(node.occurrences) || !Number.isInteger(node.nullCount)) {
+    errs.push(`${at}: occurrences/nullCount missing`);
+    return errs;
+  }
+  if (node.nullCount < 0 || node.nullCount > node.occurrences) errs.push(`${at}: nullCount out of range`);
+  if (node.nullable !== (node.nullCount > 0)) errs.push(`${at}: nullable ${node.nullable} but nullCount ${node.nullCount}`);
+  if (node.kind === 'primitive') {
+    const d = node.typeDistribution ?? {};
+    if ((d.null ?? 0) !== node.nullCount) errs.push(`${at}: typeDistribution.null ≠ nullCount`);
+    const sum = Object.values(d).reduce((a, b) => a + b, 0);
+    if (sum !== node.occurrences) errs.push(`${at}: typeDistribution sums to ${sum}, occurrences ${node.occurrences}`);
+  }
+  if (node.kind === 'object') {
+    for (const e of node.properties) {
+      if (e.totalPopulation !== node.occurrences - node.nullCount) errs.push(`${at}/${e.name}: totalPopulation ≠ non-null objects`);
+      if (e.occurrences !== e.target.occurrences) errs.push(`${at}/${e.name}: edge and target occurrences differ`);
+      checkCounts(e.target, errs);
+    }
+  }
+  if (node.kind === 'array') checkCounts(node.itemType, errs);
+  if (node.kind === 'union') {
+    const sum = node.members.reduce((a, m) => a + m.occurrences, 0);
+    if (sum + node.nullCount !== node.occurrences) errs.push(`${at}: members + nulls ≠ occurrences`);
+    for (const m of node.members) {
+      if (m.nullCount !== 0) errs.push(`${m.id}: union member holds nulls`);
+      checkCounts(m, errs);
+    }
+  }
+  return errs;
 }
 
 function checkSound(json, label) {
@@ -89,39 +116,74 @@ function checkSound(json, label) {
   const schema = BIBSS.project(cism, 'jsonschema');
   const errs = validate(schema, JSON.parse(json));
   assert(errs.length === 0, `soundness ${label}: input fails its own schema — ${errs.slice(0, 3).join('; ')}`);
-  return schema;
+  const countErrs = checkCounts(cism.root);
+  assert(countErrs.length === 0, `counts ${label}: ${countErrs.slice(0, 3).join('; ')}`);
+  return { schema, cism };
 }
 
-// ── Regression: NSC-BIBS-2026-12-02-jsonschema-drops-nullable-objects ────────
+// ── Regression: NSC-BIBS-2026-12-02-jsonschema-drops-nullable-objects (C-019) ─
 {
-  const s = checkSound('[{"a":{"b":1}},{"a":null}]', 'NSC nullable object');
-  assertEqual(s?.items.properties.a,
+  const r = checkSound('[{"a":{"b":1}},{"a":null}]', 'NSC nullable object');
+  assertEqual(r?.schema.items.properties.a,
     { type: ['object', 'null'], properties: { b: { type: 'integer' } }, required: ['b'] },
     'C-019 nullable object maps to type [object, null]');
 }
 {
-  const s = checkSound('[{"a":[1]},{"a":null}]', 'NSC nullable array');
-  assertEqual(s?.items.properties.a, { type: ['array', 'null'], items: { type: 'integer' } },
+  const r = checkSound('[{"a":[1]},{"a":null}]', 'NSC nullable array');
+  assertEqual(r?.schema.items.properties.a, { type: ['array', 'null'], items: { type: 'integer' } },
     'C-019 nullable array maps to type [array, null]');
 }
 {
-  // Non-nullable objects and arrays keep the plain string form (byte-identical to v1.3.1).
-  const s = checkSound('[{"a":{"b":1},"c":[1]}]', 'non-nullable object/array');
-  assert(s?.items.properties.a.type === 'object', 'C-019 non-nullable object keeps type "object"');
-  assert(s?.items.properties.c.type === 'array', 'C-019 non-nullable array keeps type "array"');
+  // Non-nullable objects and arrays keep the plain string form.
+  const r = checkSound('[{"a":{"b":1},"c":[1]}]', 'non-nullable object/array');
+  assert(r?.schema.items.properties.a.type === 'object', 'C-019 non-nullable object keeps type "object"');
+  assert(r?.schema.items.properties.c.type === 'array', 'C-019 non-nullable array keeps type "array"');
 }
 checkSound('{"x":{"y":null},"z":[{"w":null},{"w":{"q":[null,[1]]}}]}', 'deep nullable mix');
 checkSound('[{"a":[{"b":null}]},{"a":[{"b":{"c":1}}]},{"a":null}]', 'nullable object inside array items');
 
 // ── Regression: nested Rule 3 (mixed composite kinds below an array of objects) ──
 {
-  const s = checkSound('{"items":[{"v":1},{"v":{"k":1}}]}', 'nested union in array of objects');
-  const v = s?.properties.items.items.properties.v;
+  const r = checkSound('{"items":[{"v":1},{"v":{"k":1}}]}', 'nested union in array of objects');
+  const v = r?.schema.properties.items.items.properties.v;
   assert(Array.isArray(v?.oneOf) && v.oneOf.length === 2, 'nested Rule 3: property v is a 2-member union');
 }
 checkSound('[{"x":[[1],[{"a":1}]]}]', 'nested union in array of arrays');
-checkSound('[{"l":[["w"],["x",{"a":[]}]]}]', 'nested union in array of arrays in object');
+checkSound('[{"l":[[1],["x",{"a":[]}]]}]', 'nested union in array of arrays in object');
 checkSound('[{"v":[1,{"a":2},null,[true]]},{"v":null}]', 'nullable array of three-kind union');
+
+// ── C-021: a primitive admits every observed kind; the CISM keeps the lattice type ──
+{
+  const r = checkSound('[{"a":1},{"a":"x"}]', 'integer + string');
+  assertEqual(r?.schema.items.properties.a, { type: ['integer', 'string'] }, 'C-021 integer+string → [integer, string]');
+  assert(r?.cism.root.properties[0].target.primitiveType === 'string', 'C-021 CISM primitiveType is still the lattice type');
+}
+{
+  const r = checkSound('[{"a":true},{"a":2},{"a":null}]', 'boolean + integer + null');
+  assertEqual(r?.schema.items.properties.a, { type: ['boolean', 'integer', 'null'] }, 'C-021 boolean+integer+null');
+}
+{
+  const r = checkSound('[{"a":1},{"a":2.5}]', 'integer + number');
+  assertEqual(r?.schema.items.properties.a, { type: 'number' }, 'C-021 integer+number → number (number admits integers)');
+}
+{
+  const r = checkSound('[{"a":[1,"x",true]}]', 'mixed primitive array');
+  assertEqual(r?.schema.items.properties.a.items, { type: ['boolean', 'integer', 'string'] }, 'C-021 array items list observed kinds');
+}
+{
+  const r = checkSound('[{"a":[1,{"b":2}]},{"a":["x"]}]', 'mixed primitives inside a union member');
+  const member = r?.schema.items.properties.a.items.oneOf[0];
+  assertEqual(member, { type: ['integer', 'string'] }, 'C-021 union primitive member lists observed kinds');
+}
+
+// ── C-022: occurrences counts nulls for every kind; nullCount says how many ──
+{
+  const r = checkSound('[{"o":{"k":1},"a":[1]},{"o":null,"a":null},{"o":null,"a":[2]}]', 'null counts');
+  const [o, a] = r?.cism.root.properties.map(e => e.target) ?? [];
+  assert(o?.occurrences === 3 && o?.nullCount === 2, 'C-022 object: occurrences 3, nullCount 2');
+  assert(o?.properties[0].totalPopulation === 1, 'C-022 object: child population is the 1 non-null object');
+  assert(a?.occurrences === 3 && a?.nullCount === 1, 'C-022 array: occurrences 3, nullCount 1');
+}
 
 // ── Seeded random corpus (deterministic: mulberry32) ─────────────────────────
 function mulberry32(seed) {
@@ -152,7 +214,7 @@ function randomValue(rnd, depth) {
   return Array.from({ length: n }, () => randomValue(rnd, depth - 1));
 }
 {
-  let failures = 0, strictFailures = 0;
+  let unsound = 0, miscounted = 0;
   for (let seed = 1; seed <= 300; seed++) {
     const rnd = mulberry32(seed);
     const records = Array.from({ length: 1 + Math.floor(rnd() * 8) }, () => {
@@ -162,16 +224,15 @@ function randomValue(rnd, depth) {
     });
     const json = JSON.stringify(records);
     const { cism } = BIBSS.infer(json);
-    const schema = cism ? BIBSS.project(cism, 'jsonschema') : null;
-    const errs = schema ? validate(schema, records, '', true) : ['no CISM'];
-    if (schema && validate(schema, records).length) strictFailures++;
-    if (errs.length) {
-      failures++;
-      if (failures <= 3) assert(false, `soundness seed ${seed}: ${errs.slice(0, 2).join('; ')} — input ${json.slice(0, 120)}`);
+    const errs = cism ? validate(BIBSS.project(cism, 'jsonschema'), records) : ['no CISM'];
+    const countErrs = cism ? checkCounts(cism.root) : [];
+    if (errs.length && ++unsound <= 3) {
+      assert(false, `soundness seed ${seed}: ${errs.slice(0, 2).join('; ')} — input ${json.slice(0, 120)}`);
+    }
+    if (countErrs.length && ++miscounted <= 3) {
+      assert(false, `counts seed ${seed}: ${countErrs.slice(0, 2).join('; ')} — input ${json.slice(0, 120)}`);
     }
   }
-  assert(failures === 0, `soundness corpus: ${failures} of 300 seeded inputs fail their own schema (beyond widening)`);
-  // The §22.6 gap, pinned so a change to it is noticed: every strict failure is a widening one,
-  // and the generator mixes primitives often enough that most inputs hit it.
-  assert(strictFailures > 0, 'soundness corpus: the corpus exercises primitive widening');
+  assert(unsound === 0, `soundness corpus: ${unsound} of 300 seeded inputs fail their own schema`);
+  assert(miscounted === 0, `counts corpus: ${miscounted} of 300 seeded inputs have inconsistent counts`);
 }

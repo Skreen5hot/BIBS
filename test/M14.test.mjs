@@ -91,17 +91,21 @@ function makeCism(records, generatedAt = '2026-02-28T00:00:00.000Z') {
   assert(nk.indexOf('occurrences') < nk.indexOf('primitiveType'), '§9.3: prim: occurrences before primitiveType');
 }
 
-// ── §9.3: nullable appears after primitiveType, typeDistribution after nullable ─
+// ── §9.3 (C-022): occurrences, nullCount, nullable lead; typeDistribution after primitiveType ─
 {
   const raw = toCismRaw(makeCism([{ x: 1 }, { x: null }, { x: 2 }]));
   const xEdge = raw.root.properties.find(p => p.name === 'x');
   const nk = Object.keys(xEdge.target);
   const ptIdx       = nk.indexOf('primitiveType');
+  const occIdx      = nk.indexOf('occurrences');
+  const ncIdx       = nk.indexOf('nullCount');
   const nullableIdx = nk.indexOf('nullable');
   const distIdx     = nk.indexOf('typeDistribution');
-  assert(ptIdx >= 0,               '§9.3: primitiveType present on nullable node');
-  assert(nullableIdx > ptIdx,      '§9.3: nullable after primitiveType');
-  assert(distIdx > nullableIdx,    '§9.3: typeDistribution after nullable');
+  assert(ptIdx >= 0,                 '§9.3: primitiveType present on nullable node');
+  assert(ncIdx === occIdx + 1,       'C-022 §9.3: nullCount directly after occurrences');
+  assert(nullableIdx === ncIdx + 1,  'C-022 §9.3: nullable directly after nullCount');
+  assert(distIdx > ptIdx,            '§9.3: typeDistribution after primitiveType');
+  assert(xEdge.target.nullCount === 1, 'C-022 §9.3: nullCount serialized');
 }
 
 // ── §9.3: SchemaEdge key declaration order ────────────────────────────────────

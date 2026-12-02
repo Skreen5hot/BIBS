@@ -14,7 +14,7 @@ function buildInferValue(config, diagnostics) {
     if (nonNulls.length === 0) {
       const dist = {};
       for (const v of values) accumulateDist(dist, v);
-      return { id: nodeId, kind: 'primitive', primitiveType: 'null', nullable: true, occurrences: values.length, typeDistribution: serializeDist(dist) };
+      return { id: nodeId, kind: 'primitive', primitiveType: 'null', nullable: true, occurrences: values.length, nullCount, typeDistribution: serializeDist(dist) };
     }
     const kindSet = new Set(nonNulls.map(compositeKind));
     if (kindSet.size === 1) {
@@ -23,11 +23,14 @@ function buildInferValue(config, diagnostics) {
         const dist = {};
         for (const v of values) accumulateDist(dist, v);
         const { type: primitiveType, nullable } = foldResolve(values.map(classifyForDist));
-        return { id: nodeId, kind: 'primitive', primitiveType, nullable, occurrences: values.length, typeDistribution: serializeDist(dist) };
+        return { id: nodeId, kind: 'primitive', primitiveType, nullable, occurrences: values.length, nullCount, typeDistribution: serializeDist(dist) };
       }
       if (kind === 'object') {
         const result = mergeObjectArray(nonNulls, nodeId, config.requiredThreshold, inferValue);
-        if (hasNull) result.nullable = true;
+        // §9.1 (C-022): occurrences counts every value at this position, nulls included.
+        result.occurrences = values.length;
+        result.nullCount = nullCount;
+        result.nullable = hasNull;
         return result;
       }
       if (kind === 'array') {
@@ -40,7 +43,7 @@ function buildInferValue(config, diagnostics) {
           const node = inferArrayItemType(inner, arrayItemId(nodeId), config.requiredThreshold, diagnostics);
           itemType = node !== null ? node : buildCrossKindUnion(inner, arrayItemId(nodeId), config.requiredThreshold, diagnostics);
         }
-        return { id: nodeId, kind: 'array', itemType, nullable: hasNull, occurrences: values.length };
+        return { id: nodeId, kind: 'array', itemType, nullable: hasNull, occurrences: values.length, nullCount };
       }
     }
     const allForUnion = hasNull ? [...nonNulls, ...Array(nullCount).fill(null)] : nonNulls;
@@ -68,5 +71,5 @@ export function inferSchema(records, config, parentId) {
     const required = N === 0 ? false : (occurrences / N) >= config.requiredThreshold;
     properties.push({ name: key, occurrences, totalPopulation: N, required, target: inferValue(values, childNodeId) });
   }
-  return { id: parentId, kind: 'object', properties, occurrences: N, diagnostics };
+  return { id: parentId, kind: 'object', properties, occurrences: N, nullCount: 0, nullable: false, diagnostics };
 }

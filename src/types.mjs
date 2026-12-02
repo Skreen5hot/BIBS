@@ -3,8 +3,8 @@
  * Covers §8.2 (Primitive), §9.1 (CISM structures), §12.1 (diagnostic codes), §13 (InferConfig).
  */
 
-/** @type {"1.3"} CISM version constant (§9.1). */
-export const CISM_VERSION = "1.3";
+/** @type {"1.4"} CISM version constant (§9.1). */
+export const CISM_VERSION = "1.4";
 
 /**
  * Primitive type enumeration (§8.2).
@@ -42,7 +42,7 @@ export const DIAG = Object.freeze({
 
 /**
  * @typedef {Object} CISMRoot
- * @property {"1.3"} version
+ * @property {"1.4"} version
  * @property {string} generatedAt  ISO 8601 timestamp
  * @property {InferConfig} config
  * @property {SchemaNode} root
@@ -54,11 +54,12 @@ export const DIAG = Object.freeze({
  * @property {string} id  RFC 6901 JSON Pointer path
  * @property {"object"|"array"|"primitive"|"union"} kind
  * @property {string} [name]
- * @property {number} occurrences
+ * @property {number} occurrences  values observed at this position, nulls included (C-022)
+ * @property {number} nullCount  how many of those values were null (C-022)
+ * @property {boolean} nullable  true iff nullCount > 0 (C-022)
  * @property {SchemaEdge[]} [properties]  kind=object
  * @property {SchemaNode|null} [itemType]  kind=array
  * @property {Primitive} [primitiveType]  kind=primitive
- * @property {boolean} [nullable]  kind=primitive or union
  * @property {Partial<Record<Primitive,number>>} [typeDistribution]  kind=primitive
  * @property {SchemaNode[]} [members]  kind=union, max 3
  */

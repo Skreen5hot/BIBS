@@ -209,7 +209,9 @@ assert(primitiveKind("")      === "string", "§8.5.1 Tier2: '' → 'string'");
   const result = inferArrayItemType(elements, "#/[]", 1.0, diags);
   assert(result.kind === "object",   "obj+null: kind = 'object'");
   assert(result.nullable === true,   "obj+null: nullable = true (null present)");
-  assert(result.occurrences === 2,   "obj+null: occurrences = non-null count");
+  assert(result.occurrences === 3,   "C-022 obj+null: occurrences counts every element, nulls included");
+  assert(result.nullCount === 1,     "C-022 obj+null: nullCount = 1");
+  assert(result.properties[0].totalPopulation === 2, "C-022 obj+null: edge population = non-null objects");
 }
 
 // ── §8.5.2 Rule 2 (arrays): nested array recursion (Appendix D, D.8) ──────────

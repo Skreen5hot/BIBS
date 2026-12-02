@@ -52,6 +52,7 @@ export function buildCrossKindUnion(elements, nodeId, requiredThreshold, diagnos
       primitiveType,
       nullable,
       occurrences: primitiveGroup.length,
+      nullCount: 0,
       typeDistribution,
     });
   }
@@ -98,6 +99,7 @@ export function buildCrossKindUnion(elements, nodeId, requiredThreshold, diagnos
       itemType: innerItemType,
       nullable: false,
       occurrences: arrayGroup.length,
+      nullCount: 0,
     });
     idx++;
   }
@@ -108,5 +110,6 @@ export function buildCrossKindUnion(elements, nodeId, requiredThreshold, diagnos
     members,
     nullable: hasNulls,
     occurrences: elements.length,
+    nullCount: elements.length - nonNulls.length,
   };
 }

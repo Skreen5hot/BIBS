@@ -1,7 +1,7 @@
 import { serializeDist } from './type-distribution.mjs';
 
 // Declaration order per §9.1 SchemaNode interface
-const NODE_KEYS = ['id', 'kind', 'name', 'occurrences', 'properties', 'itemType', 'primitiveType', 'nullable', 'typeDistribution', 'members'];
+const NODE_KEYS = ['id', 'kind', 'name', 'occurrences', 'nullCount', 'nullable', 'properties', 'itemType', 'primitiveType', 'typeDistribution', 'members'];
 // Declaration order per §9.1 SchemaEdge interface
 const EDGE_KEYS = ['name', 'target', 'required', 'occurrences', 'totalPopulation'];
 

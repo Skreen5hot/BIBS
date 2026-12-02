@@ -1,15 +1,24 @@
 # Brain-in-the-Box Schema Service (BIBSS)
 
-## Technical Specification — Version 1.3
+## Technical Specification — Version 1.4
 
 **Status:** Draft  
 **Author:** Aaron  
-**Date:** 2026-02-28  
+**Date:** 2026-12-02 (v1.3: 2026-02-28)  
 **FNSR Component:** Structural Inference Layer  
 **Edge-Canonical Compliance:** Full  
-**Supersedes:** BIBSS v1.2
+**Supersedes:** BIBSS v1.3
 
 ---
+
+## Changelog from v1.3 (v1.4, 2026-12-02)
+
+Closes the two gaps found while answering `NSC-BIBS-2026-12-02-jsonschema-drops-nullable-objects`. The CISM gains a field, so `version` becomes `"1.4"` (§18.1).
+
+| ID | Section(s) | Severity | Change |
+|---|---|---|---|
+| C-021 | 11.1, 17.3, 22.6 | **High** | A primitive maps to every kind it was observed as, not only the lattice's widest type. `[{"a": 1}, {"a": "x"}]` now yields `"type": ["integer", "string"]`; v1.3 gave `"string"`, which rejects `1`. `"integer"` is omitted when `"number"` is present, because JSON Schema's `"number"` admits integers. The CISM's `primitiveType` is unchanged and is still the lattice output (§8.3). §17.3 invariant 3 now holds strictly, and Known Limitation §22.6 is resolved. |
+| C-022 | 9.1, 9.3, 9.4, 17.3, 18 | **High** | One count rule for every node. `occurrences` is the number of values observed at the node's position, **nulls included**, for every kind. v1.3 left this undefined, and implementations counted nulls for primitives and arrays but not for objects. A new `nullCount` field on every node says how many of those values were null, and `nullable` is present on every node and equals `nullCount > 0`. An object's non-null population (`occurrences − nullCount`) is the `totalPopulation` of each of its edges. New invariant 8 checks all of this. |
 
 ## Changelog v1.3.2 (amendment, 2026-12-02)
 
@@ -64,6 +73,8 @@ Clarifications and conformance fixes. No change to inference behavior or to the 
 | v1.3.1 | C-018 | 12, 13 | Minor | Typed-array input; size warning in UTF-8 bytes |
 | v1.3.2 | C-019 | 11.1 | High | Nullable `object` / `array` nodes admit `null` in JSON Schema |
 | v1.3.2 | C-020 | 17.3, 21, 22.6 | Medium | Invariant 3 (soundness) required; primitive-widening gap documented |
+| v1.4 | C-021 | 11.1, 17.3, 22.6 | High | JSON Schema lists every observed primitive kind; invariant 3 holds strictly |
+| v1.4 | C-022 | 9.1, 9.3, 9.4, 17.3, 18 | High | `occurrences` counts nulls for every kind; `nullCount` and `nullable` on every node; CISM 1.4 |
 
 ---
 
@@ -532,30 +543,32 @@ interface SchemaNode {
   id: string                   // RFC 6901 JSON Pointer path (see Section 9.2)
   kind: "object" | "array" | "primitive" | "union"
   name?: string                // Human-readable label (property name or root)
-  occurrences: number          // How many times this structure was observed
+  occurrences: number          // Values observed at this position, nulls included (C-022)
+  nullCount: number            // How many of those values were null (C-022)
+  nullable: boolean            // nullCount > 0 (C-022)
 
   // kind: "object"
-  properties?: SchemaEdge[]
+  properties?: SchemaEdge[]    // Each edge's totalPopulation = occurrences − nullCount
 
   // kind: "array"
   itemType?: SchemaNode
 
   // kind: "primitive"
   primitiveType?: Primitive
-  nullable?: boolean
   typeDistribution?: Record<Primitive, number>  // See Section 9.4
 
   // kind: "union"
-  members?: SchemaNode[]       // One per distinct composite kind (max 3; see Section 8.5.4)
-  nullable?: boolean           // True if any array elements were null
+  members?: SchemaNode[]       // One per distinct composite kind (max 3; see Section 8.5.4).
+                               // Members hold no nulls: the union's nullCount holds them.
 }
 
 interface SchemaEdge {
   name: string                 // Property name (unescaped)
   target: SchemaNode
   required: boolean
-  occurrences: number          // Times this property was observed
-  totalPopulation: number      // Size of parent object population
+  occurrences: number          // Times this property was present (null values included);
+                               // equals target.occurrences
+  totalPopulation: number      // Non-null objects in the parent's population
 }
 ```
 
@@ -628,7 +641,7 @@ The `typeDistribution` field on `SchemaNode` records the count of each primitive
 3. `null` values increment the `"null"` count.
 4. For JSON input, types are determined by `JSON.parse` output. For CSV input, types are determined by the narrowing pass (Section 7.1.3).
 
-**Serialization:** Keys appear in lattice order (`null`, `boolean`, `integer`, `number`, `string`). Zero-count keys are omitted. The sum of all values in `typeDistribution` equals `occurrences`.
+**Serialization:** Keys appear in lattice order (`null`, `boolean`, `integer`, `number`, `string`). Zero-count keys are omitted. The sum of all values in `typeDistribution` equals `occurrences`, and its `null` count (0 when absent) equals the node's `nullCount` (C-022).
 
 **Example:** A CSV column with 100 rows: 95 parse as integer, 3 parse as string, 2 are empty (null):
 
@@ -699,12 +712,15 @@ Output adapters are pure functions: `(cism: CISMRoot) → OutputFormat`. They ma
 | `object (nullable)` | `{ "type": ["object", "null"], "properties": {...}, "required": [...] }` |
 | `array` | `{ "type": "array", "items": {...} }` |
 | `array (nullable)` | `{ "type": ["array", "null"], "items": {...} }` |
-| `primitive` | `{ "type": "<primitiveType>" }` |
-| `primitive (nullable)` | `{ "type": ["<primitiveType>", "null"] }` |
+| `primitive` | `{ "type": <observed kinds> }` |
+| `primitive (nullable)` | `{ "type": [<observed kinds>, "null"] }` |
+| `primitive` with `primitiveType: "null"` | `{ "type": "null" }` |
 | `union` | `{ "oneOf": [...members] }` |
 | `union (nullable)` | `{ "oneOf": [...members, { "type": "null" }] }` |
 
-**Note:** The `typeDistribution` field is not represented in JSON Schema output. It is structural metadata for downstream consumers, not a schema constraint.
+**Observed kinds (C-021):** the non-null keys of the node's `typeDistribution`, in lattice order (`boolean`, `integer`, `number`, `string`), with `integer` omitted when `number` is present (JSON Schema's `"number"` admits integers). One kind is emitted as a string (`"type": "integer"`), several as an array (`"type": ["integer", "string"]`). A node without `typeDistribution` falls back to its `primitiveType`. The lattice's `primitiveType` is a single worst-case type for consumers that want one; JSON Schema can say exactly what was seen, so it does.
+
+**Note:** The `typeDistribution` counts are not represented in JSON Schema output. They are structural metadata for downstream consumers, not a schema constraint.
 
 #### `$ref` and `$defs` Strategy
 
@@ -951,17 +967,18 @@ Serialized CISM output must be byte-identical across invocations, excluding `gen
 
 ### 17.3 Property-Based Invariants
 
-Invariant 3 is **required** (C-020): every build must pass a test of it over a fixed regression set and a seeded, deterministic corpus. The others are recommended.
+Invariants 3 and 8 are **required** (C-020, C-022): every build must pass a test of each over a fixed regression set and a seeded, deterministic corpus. The others are recommended.
 
 For any valid input `I` and config `C`:
 
 1. `infer(I, C)` terminates.
 2. If `infer(I, C).cism` is non-null, `project(cism, "jsonschema")` produces valid Draft 2020-12.
-3. The original input validates against the emitted JSON Schema (the schema is a sound overapproximation). **Scope (C-020):** JSON input, `requiredThreshold` 1.0, and no sampling applied — a lower threshold marks partly present fields as required, and sampling may omit records the schema then rejects. Within that scope the invariant holds strictly for objects, arrays, unions, nullability and required fields; for primitive values it holds up to lattice widening (§22.6).
+3. The original input validates against the emitted JSON Schema (the schema is a sound overapproximation). **Scope (C-020):** JSON input, `requiredThreshold` 1.0, and no sampling applied — a lower threshold marks partly present fields as required, and sampling may omit records the schema then rejects. Within that scope the invariant holds strictly, primitives included (C-021).
 4. **No CISM produced by `infer()` contains a `union` node where all members have `kind: "object"`.** (Property-merge invariant from v1.1.)
 5. **No CISM produced by `infer()` contains a `union` node where all members have `kind: "primitive"`.** (Lattice-widening invariant from v1.2.)
 6. **Every `union` node has at most 3 members.** (Composite-kind bound from v1.2.)
 7. **For every primitive `SchemaNode` with `typeDistribution`, the sum of all values in `typeDistribution` equals `occurrences`.** (Distribution completeness invariant from v1.3.)
+8. **Counts agree on every node (C-022).** `0 ≤ nullCount ≤ occurrences`; `nullable === (nullCount > 0)`; a primitive's `typeDistribution.null` (0 when absent) equals `nullCount`; every edge of an object has `totalPopulation === occurrences − nullCount` and `occurrences === target.occurrences`; a union's members hold no nulls and their `occurrences` plus the union's `nullCount` equal the union's `occurrences`.
 
 ---
 
@@ -974,7 +991,9 @@ The `CISMRoot.version` field is a string following semantic versioning: `"major.
 - **Major** increments when the CISM structure changes in backward-incompatible ways (fields removed, semantics changed).
 - **Minor** increments when fields are added or optional semantics are extended.
 
-v1.3 is the current release. It is backward-compatible with v1.0–v1.2 consumers (the `typeDistribution` field is additive; the `version` field distinguishes behavior).
+v1.4 is the current release. It adds `nullCount` to every node and makes `nullable` present on every node. One count changes meaning: an **object** node's `occurrences` now includes the nulls observed at its position (v1.3 implementations excluded them). A consumer that derived an object's null count as edge `occurrences` minus node `occurrences` should read `nullCount` instead. The non-null population is `occurrences − nullCount`, which is also every child edge's `totalPopulation`.
+
+v1.3 was backward-compatible with v1.0–v1.2 consumers (the `typeDistribution` field is additive; the `version` field distinguishes behavior).
 
 ### 18.2 Compatibility Promise
 
@@ -982,15 +1001,18 @@ Any tool that consumes CISM v1.x must be able to consume any CISM v1.y where y �
 
 ### 18.3 Behavioral Changes Across Versions
 
-| Behavior | v1.0 | v1.1 | v1.2 | v1.3 |
-|---|---|---|---|---|
-| CSV boolean matching | Papa Parse heuristic | Case-sensitive (`"true"` only) | No change | **Case-insensitive** (`"True"`, `"TRUE"`, etc.) |
-| CSV scientific notation | Papa Parse heuristic | Narrowed to number | No change | **Remains string** (removed) |
-| Array: objects with optional props | Union of shape signatures (2^P explosion) | Property-merge (single object) | No change | No change |
-| Array: mixed primitives | Not clearly specified | Ambiguous | Widened via lattice, never union | No change |
-| Node IDs | Dot-delimited | RFC 6901 JSON Pointer | No change | No change |
-| Union member bound | Unbounded | Bounded ≤7 | Formally bounded at 3 | No change |
-| Type distribution | Not available | Not available | Not available | **`typeDistribution` on all primitive nodes** |
+| Behavior | v1.0 | v1.1 | v1.2 | v1.3 | v1.4 |
+|---|---|---|---|---|---|
+| CSV boolean matching | Papa Parse heuristic | Case-sensitive (`"true"` only) | No change | **Case-insensitive** (`"True"`, `"TRUE"`, etc.) | No change |
+| CSV scientific notation | Papa Parse heuristic | Narrowed to number | No change | **Remains string** (removed) | No change |
+| Array: objects with optional props | Union of shape signatures (2^P explosion) | Property-merge (single object) | No change | No change | No change |
+| Array: mixed primitives | Not clearly specified | Ambiguous | Widened via lattice, never union | No change | No change in the CISM |
+| Node IDs | Dot-delimited | RFC 6901 JSON Pointer | No change | No change | No change |
+| Union member bound | Unbounded | Bounded ≤7 | Formally bounded at 3 | No change | No change |
+| Type distribution | Not available | Not available | Not available | **`typeDistribution` on all primitive nodes** | No change |
+| Null counts | Not available | Not available | Not available | Undefined; objects excluded nulls from `occurrences` | **`nullCount` on every node; `occurrences` includes nulls for every kind** |
+| JSON Schema: mixed primitives | Lattice type | Lattice type | Lattice type | Lattice type (rejects narrower values) | **Every observed kind** |
+| JSON Schema: nullable object / array | Not mapped | Not mapped | Not mapped | Mapped from v1.3.2 | No change |
 
 ---
 
@@ -1119,7 +1141,8 @@ BIBSS v1.3 is complete when:
 8. The property-merge invariant (Section 17.3, item 4) holds for all test inputs.
 9. The lattice-widening invariant (Section 17.3, item 5) holds for all test inputs.
 10. The union-bound invariant (Section 17.3, item 6) holds for all test inputs.
-10a. The soundness invariant (Section 17.3, item 3) holds, within its stated scope, for all test inputs (C-020).
+10a. The soundness invariant (Section 17.3, item 3) holds, within its stated scope, for all test inputs (C-020, C-021).
+10b. The count invariant (Section 17.3, item 8) holds for all test inputs (C-022).
 11. The distribution completeness invariant (Section 17.3, item 7) holds for all test inputs.
 12. CSV type narrowing follows Section 7.1.3 exactly, with no reliance on Papa Parse `dynamicTyping`.
 13. Node IDs conform to RFC 6901 and pass collision tests.
@@ -1154,11 +1177,9 @@ JavaScript engines impose a call stack limit (typically 10,000–25,000 frames d
 
 BIBSS v1.3 does not narrow scientific notation strings (e.g., `"1e5"`, `"2.5E+3"`) to numeric types. These remain strings. Callers that need scientific notation parsed should convert these values to decimal notation before passing input to BIBSS. This is a deliberate design choice to avoid ambiguity with spreadsheet cell references in exported CSV data.
 
-### 22.6 Widened Primitives Are Narrower in JSON Schema
+### 22.6 Widened Primitives Are Narrower in JSON Schema (resolved in v1.4)
 
-The lattice (§8.3) resolves mixed primitives to the widest observed type: `boolean + integer → integer`, `number + string → string`. JSON Schema's types are not a lattice: `"integer"` rejects `true`, and `"string"` rejects `1`. So when one property (or one array's elements) mixes primitive kinds, the emitted schema rejects the narrower values in the input it was inferred from. For example, `[{"a": 1}, {"a": "x"}]` yields `"a": { "type": "string" }`, which rejects `1`.
-
-This is why §17.3 invariant 3 holds for primitives only up to widening. The CISM is not affected: `typeDistribution` records every kind observed. A JSON Schema adapter that wants a strictly sound schema can emit the observed kinds from `typeDistribution` (e.g. `"type": ["integer", "string"]`) instead of the lattice's `primitiveType`. Whether the built-in adapter should do so is an open decision; v1.3.2 does not change it.
+In v1.3.2 the JSON Schema adapter emitted the lattice's `primitiveType`, so `[{"a": 1}, {"a": "x"}]` yielded `"type": "string"`, which rejects `1`. Since v1.4 the adapter emits every observed kind (C-021), and the schema accepts its own input. The section number is kept so that references to it stay valid.
 
 ---
 
@@ -1208,7 +1229,7 @@ Serialized CISM:
 
 ```json
 {
-  "version": "1.3",
+  "version": "1.4",
   "generatedAt": "2026-02-28T12:00:00.000Z",
   "config": {
     "requiredThreshold": 1.0,
@@ -1221,11 +1242,15 @@ Serialized CISM:
     "kind": "array",
     "name": "root",
     "occurrences": 3,
+    "nullCount": 0,
+    "nullable": false,
     "itemType": {
       "id": "#/[]",
       "kind": "object",
       "name": "item",
       "occurrences": 3,
+      "nullCount": 0,
+      "nullable": false,
       "properties": [
         {
           "name": "id",
@@ -1235,9 +1260,10 @@ Serialized CISM:
           "target": {
             "id": "#/[]/id",
             "kind": "primitive",
-            "primitiveType": "integer",
-            "nullable": false,
             "occurrences": 3,
+            "nullCount": 0,
+            "nullable": false,
+            "primitiveType": "integer",
             "typeDistribution": { "integer": 3 }
           }
         },
@@ -1249,9 +1275,10 @@ Serialized CISM:
           "target": {
             "id": "#/[]/name",
             "kind": "primitive",
-            "primitiveType": "string",
-            "nullable": true,
             "occurrences": 3,
+            "nullCount": 1,
+            "nullable": true,
+            "primitiveType": "string",
             "typeDistribution": { "null": 1, "string": 2 }
           }
         },
@@ -1263,9 +1290,10 @@ Serialized CISM:
           "target": {
             "id": "#/[]/active",
             "kind": "primitive",
-            "primitiveType": "boolean",
-            "nullable": false,
             "occurrences": 2,
+            "nullCount": 0,
+            "nullable": false,
+            "primitiveType": "boolean",
             "typeDistribution": { "boolean": 2 }
           }
         },
@@ -1277,9 +1305,10 @@ Serialized CISM:
           "target": {
             "id": "#/[]/role",
             "kind": "primitive",
-            "primitiveType": "string",
-            "nullable": false,
             "occurrences": 2,
+            "nullCount": 0,
+            "nullable": false,
+            "primitiveType": "string",
             "typeDistribution": { "string": 2 }
           }
         }

@@ -28,7 +28,7 @@ assert(adapterNames.includes('cism'),       '§12: adapters has cism (M14)');
 {
   const r = BIBSS.infer('{"name":"Alice","age":30}');
   assert(r.cism !== null,                        '§12 json-obj: cism non-null');
-  assert(r.cism.version === '1.3',               '§12 json-obj: version = 1.3');
+  assert(r.cism.version === '1.4',               '§12 json-obj: version = 1.4');
   assert(typeof r.cism.generatedAt === 'string', '§12 json-obj: generatedAt is string');
   assert(typeof r.cism.config === 'object',      '§12 json-obj: config present');
   assert(typeof r.cism.sampling === 'object',    '§12 json-obj: sampling present');
@@ -91,7 +91,7 @@ assert(adapterNames.includes('cism'),       '§12: adapters has cism (M14)');
   const r = BIBSS.infer('{"x":42}');
   const raw = BIBSS.project(r.cism, 'cism');
   assert(typeof raw === 'object', '§12 project cism: returns object');
-  assert(raw.version === '1.3',   '§12 project cism: version = 1.3');
+  assert(raw.version === '1.4',   '§12 project cism: version = 1.4');
   assert('root' in raw,           '§12 project cism: root present');
   assert('config' in raw,         '§12 project cism: config present');
 }

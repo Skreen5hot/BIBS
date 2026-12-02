@@ -71,6 +71,7 @@ export function inferArrayItemType(elements, nodeId, requiredThreshold, diagnost
       primitiveType: "null",
       nullable: true,
       occurrences: elements.length,
+      nullCount: nulls.length,
       typeDistribution: { null: nulls.length },
     };
   }
@@ -105,6 +106,7 @@ export function inferArrayItemType(elements, nodeId, requiredThreshold, diagnost
       primitiveType,
       nullable,
       occurrences: elements.length,
+      nullCount: nulls.length,
       typeDistribution,
     };
   }
@@ -118,7 +120,10 @@ export function inferArrayItemType(elements, nodeId, requiredThreshold, diagnost
     };
 
     const merged = mergeObjectArray(nonNulls, nodeId, requiredThreshold, inferValue);
-    if (hasNulls) merged.nullable = true;
+    // §9.1 (C-022): occurrences counts every element, nulls included.
+    merged.occurrences = elements.length;
+    merged.nullCount = nulls.length;
+    merged.nullable = hasNulls;
     return merged;
   }
 
@@ -137,5 +142,6 @@ export function inferArrayItemType(elements, nodeId, requiredThreshold, diagnost
     itemType: innerItemType,
     nullable: hasNulls,
     occurrences: elements.length,
+    nullCount: nulls.length,
   };
 }
