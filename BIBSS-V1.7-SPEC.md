@@ -1,15 +1,25 @@
 # Brain-in-the-Box Schema Service (BIBSS)
 
-## Technical Specification — Version 1.6
+## Technical Specification — Version 1.7
 
 **Status:** Draft  
 **Author:** Aaron  
 **Date:** 2026-12-02 (v1.3: 2026-02-28)  
 **FNSR Component:** Structural Inference Layer  
 **Edge-Canonical Compliance:** Full  
-**Supersedes:** BIBSS v1.5
+**Supersedes:** BIBSS v1.6
 
 ---
+
+## Changelog from v1.6 (v1.7, 2026-12-02)
+
+Requested by the NSC Validator team in `NSC-BIBS-2026-12-02-csv-delimiter-and-serialized-source`, so that a CISM read from a file says what input it describes. The serialized CISM gains fields, so `version` becomes `"1.7"` (§18.1).
+
+| ID | Section(s) | Severity | Change |
+|---|---|---|---|
+| C-027 | 6.1, 7.1.1, 9.1, 9.3, 11.2, 12.1, 13, 14.2, 17.2, 18, 21 | **Major** | The CISM of a CSV input carries `csv`: the `delimiter` used, how it was settled (`delimiterSource`: `"detected"`, `"fallback"` or `"configured"`), and the `quoteChar`. When no delimiter is detected, the parser reads the input as comma-separated; v1.6 swallowed that silently, and now it is marked `"fallback"` and reported as `BIBSS-010`. A new `delimiter` option skips detection, for files detection misreads, such as semicolon-separated files with decimal commas. |
+| C-028 | 9.1, 9.3, 11.1, 11.2, 18 | **Major** | `inputSource` and `inputHash` are defined in §9.1 and serialized. The reference implementation already kept both in memory, and the JSON Schema adapter depends on them for the root type and `$id`, but the raw CISM adapter dropped them, so a CISM read from a file could not tell CSV from a JSON array of objects. |
+| C-029 | 7.1.1, 7.1.2, 9.1, 12.1, 14.2, 17.2, 18 | **High** | BIBSS reads the CSV header row itself. A header that repeats an earlier one is renamed as before (`a,a,b` → `a`, `a_1`, `b`), and each rename is now reported as `BIBSS-006`, which §12.1 defined but no implementation emitted, and recorded in `csv.renamedHeaders`. v1.6 left the renaming to Papa Parse, which split the raw first line without honouring quotes. As a result, quoted duplicate headers failed to parse (`BIBSS-005`), and after leading blank lines, or with `"a",a`, duplicates were not renamed, so one column silently overwrote the other. |
 
 ## Changelog from v1.5 (v1.6, 2026-12-02)
 
@@ -97,6 +107,9 @@ Clarifications and conformance fixes. No change to inference behavior or to the 
 | v1.6 | C-024 | 9.1, 9.3, 10.1, 10.3, 11.2, 17.2, 18, 21 | High | Sampling keeps exactly `sampleSize` records; `sampling` always present, reports records inferred from, and is serialized; CISM 1.6 |
 | v1.6 | C-025 | 2.4, 6.1, 9.1, 9.4, 17.2, 17.3, 18 | Major | `multilineCount` on every primitive node |
 | v1.6 | C-026 | Appendix B | Minor | Appendix B regenerated from the reference implementation |
+| v1.7 | C-027 | 6.1, 7.1.1, 9.1, 9.3, 11.2, 12.1, 13, 14.2, 17.2, 18, 21 | Major | CSV `delimiter`, `delimiterSource`, `quoteChar` in the CISM; `BIBSS-010`; `delimiter` option; CISM 1.7 |
+| v1.7 | C-028 | 9.1, 9.3, 11.1, 11.2, 18 | Major | `inputSource` and `inputHash` specified and serialized |
+| v1.7 | C-029 | 7.1.1, 7.1.2, 9.1, 12.1, 14.2, 17.2, 18 | High | Header row read by BIBSS; renamed headers reported as `BIBSS-006` and in `csv.renamedHeaders` |
 
 ---
 
@@ -218,8 +231,8 @@ Each stage is a pure function. The pipeline is: `Input → Parse → Normalize �
 ### 6.1 CSV
 
 - Encoding: UTF-8 (BOM tolerated, stripped)
-- Delimiter: Auto-detected by Papa Parse (comma, tab, pipe, semicolon)
-- Header: First row is treated as header. **Headerless CSV is not supported in v1.3.**
+- Delimiter: Auto-detected by Papa Parse (comma, tab, pipe, semicolon), unless the `delimiter` option is set (§13), which skips detection. The delimiter used is recorded in the CISM (`csv.delimiter`, §9.1). When no delimiter is detected, the input is read as comma-separated; the CISM marks this `delimiterSource: "fallback"` and `BIBSS-010` is reported (C-027). A one-column file has no delimiter to detect and gives the same result.
+- Header: The first non-empty row is the header (§7.1.2). **Headerless CSV is not supported.**
 - Structure: Flat tabular only. CSV does not produce nested CISM objects.
 - Line breaks inside a quoted field are part of the value and are preserved verbatim (LF, CR or CRLF). They do not end the record. Trimming (§7) removes leading and trailing whitespace, line breaks included. The CISM counts the values that keep a line break (§9.4, C-025).
 - Maximum recommended size: 10MB. Above 10MB, the service emits a warning via the diagnostic channel but does not refuse processing.
@@ -261,11 +274,15 @@ The normalization layer converts raw parsed input into a uniform intermediate fo
 Papa Parse is invoked with `dynamicTyping` **disabled**:
 
 ```
-header: true
+header: false
 dynamicTyping: false
 skipEmptyLines: "greedy"
-transformHeader: (h) => h.trim()
+delimiter: config.delimiter     // only when the option is set (C-027)
 ```
+
+Papa Parse returns rows of fields. BIBSS reads the header row itself (§7.1.2, C-029). v1.6 used `header: true`, and Papa Parse's own header handling split the raw first line on the delimiter without honouring quotes, so it mishandled duplicate headers that were quoted or followed leading blank lines.
+
+The delimiter Papa Parse used, and whether it detected it, is recorded in `csv` (§9.1, C-027). A `Delimiter` error from Papa Parse (no delimiter detected; the input is read as comma-separated) is not fatal: it sets `delimiterSource: "fallback"` and is reported as `BIBSS-010`.
 
 **Rationale:** Papa Parse's `dynamicTyping` applies opaque regex heuristics that silently coerce values in ways that violate structural fidelity. The string `"00123"` becomes integer `123`, destroying the leading-zero signal. The string `"NaN"` becomes the JavaScript value `NaN`, which has no JSON representation. These coercions occur before BIBSS can observe the original data, making them unauditable and non-reversible.
 
@@ -275,6 +292,7 @@ All CSV values are therefore ingested as strings. Type narrowing is performed by
 
 Applied in order after Papa Parse returns:
 
+0. **Header row (C-029).** The first row returned is the header; each header is trimmed. A header equal to an earlier one is renamed: the n-th repeat (n ≥ 1) of the name `h` becomes `h_n`, and while that name is already taken, `_n` is appended again (`a,a,b` → `a`, `a_1`, `b`; `a,a_1,a` → `a`, `a_1`, `a_1_1`). This is the naming Papa Parse applied up to v1.6, kept so that column names do not change. Each rename is reported as `BIBSS-006` (capped at 10 diagnostics) and recorded in `csv.renamedHeaders` (§9.1). Every following row is a record; a row with more fields than the header is truncated and a row with fewer is padded with `null` (`BIBSS-003`, item 3).
 1. Trim all string values.
 2. Empty string → `null` (when `emptyStringAsNull` is `true`; default `true`).
 3. Verify all records have identical key sets. If a record is missing a key present in the header, insert the key with value `null`.
@@ -563,15 +581,34 @@ The CISM is the sole internal representation. All outputs are projections of thi
 
 ```typescript
 interface CISMRoot {
-  version: "1.6"
+  version: "1.7"
   generatedAt: string          // ISO 8601 timestamp of generation (excluded from the determinism contract, §2.1)
   config: InferConfig          // The configuration used to produce this CISM
   sampling: Sampling           // Always present (§10.3, C-024)
+  inputSource: "csv" | "json-array" | "json-object" | "json-value"
+                               // What the input was (C-028). "json-value" is a scalar root,
+                               // reachable only with format "json" (C-023).
+  inputHash: string            // Lowercase hex SHA-256 of the first 1024 input bytes; the
+                               // JSON Schema $id is built from it (§11.1, C-017, C-028)
+  csv?: CsvDialect             // CSV input only (C-027)
   root: SchemaNode             // id "#". Describes one root value (C-023): an "object" node
                                // when every root value is an object (the records); otherwise
                                // whatever §8.5 gives for the root values: "primitive", "array",
                                // "union", or an "object" with nullCount > 0.
   nodeIndex: Map<string, SchemaNode>  // All nodes indexed by ID (omitted from serialization)
+}
+
+interface CsvDialect {
+  delimiter: string            // The delimiter the input was read with (C-027)
+  delimiterSource: "detected" | "fallback" | "configured"
+                               // "fallback": no delimiter was detected, and the input was read
+                               // as comma-separated (BIBSS-010)
+  quoteChar: string            // Always "\"" in this version
+  renamedHeaders: Array<{      // Headers renamed because they repeat an earlier one (C-029)
+    column: number             // Zero-based column position
+    header: string             // The header as written, trimmed
+    name: string               // The property name used in the CISM
+  }>
 }
 
 interface SchemaNode {
@@ -656,7 +693,7 @@ These are distinct strings. No collision is possible for any valid JSON key, bec
 
 ### 9.3 Serialization
 
-The CISM is serializable to JSON. The `nodeIndex` map is omitted from serialization (it is reconstructable from the tree). The serialized form includes `version`, `generatedAt`, `config`, `sampling` (C-024) and `root`, in that order.
+The CISM is serializable to JSON. The `nodeIndex` map is omitted from serialization (it is reconstructable from the tree). The serialized form includes `version`, `generatedAt`, `config`, `sampling` (C-024), `inputSource`, `inputHash`, `csv` (CSV input only; C-027, C-028) and `root`, in that order.
 
 Serialization must be deterministic (apart from the value of `generatedAt`, §2.1): property keys are emitted in declaration order as defined in Section 9.1, arrays preserve insertion order, and no non-deterministic metadata (e.g., runtime memory addresses) may appear. Within `typeDistribution` objects, keys are emitted in lattice order: `null`, `boolean`, `integer`, `number`, `string`. Only keys with non-zero counts are included.
 
@@ -766,6 +803,8 @@ In v1.3, all schemas are **inlined**. No `$ref` or `$defs` are emitted. This is 
 
 #### Root Type Selection
 
+The root type follows `inputSource` (§9.1, C-028):
+
 - If the input was CSV → root is `{ "type": "array", "items": {...} }`.
 - If the input was a JSON array → root is `{ "type": "array", "items": {...} }`.
 - If the input was a single JSON object → root is `{ "type": "object", ... }`.
@@ -782,7 +821,7 @@ The emitted schema includes:
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:bibss:inferred:<sha256-of-input-first-1024-bytes>",
   "title": "Inferred Schema",
-  "$comment": "Generated by BIBSS v1.3"
+  "$comment": "Generated by BIBSS v1.7"
 }
 ```
 
@@ -790,7 +829,7 @@ The `$id` hash is the lowercase hexadecimal SHA-256 digest of the first 1024 byt
 
 ### 11.2 Raw CISM Adapter
 
-Emits the CISM as a JSON document, as defined in Section 9.3. This is the identity adapter. The `typeDistribution` and `multilineCount` fields are included in the raw CISM output, and so is `sampling` (C-024).
+Emits the CISM as a JSON document, as defined in Section 9.3. This is the identity adapter. The `typeDistribution` and `multilineCount` fields are included in the raw CISM output, and so are `sampling` (C-024), `inputSource`, `inputHash` and `csv` (C-027, C-028).
 
 ### 11.3 Adapter Registry
 
@@ -855,10 +894,11 @@ interface Diagnostic {
 | `BIBSS-003` | warning | CSV row has mismatched column count |
 | `BIBSS-004` | error | JSON parse failure |
 | `BIBSS-005` | error | CSV parse failure |
-| `BIBSS-006` | warning | Property name collision after trimming |
+| `BIBSS-006` | warning | A CSV header repeats an earlier header (after trimming) and is renamed (C-029). Context: `column`, `header`, `name` |
 | `BIBSS-007` | info | Empty input (zero records or zero-element array) |
 | `BIBSS-008` | warning | Array with >100 distinct property keys across elements (possible heterogeneous data) |
 | `BIBSS-009` | warning | JSON input contains numeric values exceeding `Number.MAX_SAFE_INTEGER`; precision loss may have occurred |
+| `BIBSS-010` | warning | No CSV delimiter was detected; the input was read as comma-separated (C-027). Expected for a one-column file |
 
 #### BIBSS-009 Detection
 
@@ -882,6 +922,10 @@ interface InferConfig {
   /** Override format detection. Default: undefined (auto-detect). */
   format?: "csv" | "json"
 
+  /** CSV delimiter; skips detection (C-027). A non-empty string without CR, LF, a double
+      quote or a BOM. Ignored for JSON input. Default: undefined (auto-detect). */
+  delimiter?: string
+
   /** Maximum input size in UTF-8 bytes before warning (C-018). Default: 10485760 (10MB) */
   maxSizeWarning: number
 }
@@ -903,6 +947,8 @@ BIBSS does not throw exceptions during inference. All errors are captured as `Di
 |---|---|
 | Malformed JSON (syntax error) | `cism: null`, diagnostic `BIBSS-004` |
 | Malformed CSV (parse failure) | `cism: null`, diagnostic `BIBSS-005` |
+| Invalid `delimiter` option | `cism: null`, diagnostic `BIBSS-005` (C-027) |
+| CSV header repeats an earlier header | Renamed (§7.1.2); `BIBSS-006` per rename, capped at 10 (C-029) |
 | CSV with mismatched row lengths | Pad short rows with `null`, truncate long rows to header length, emit `BIBSS-003` per affected row (capped at 10 diagnostics) |
 | Empty string input | `cism: null`, diagnostic `BIBSS-007` |
 | Non-UTF-8 encoding | Behavior undefined in v1.3. Documented as known limitation (Section 22). |
@@ -1003,6 +1049,9 @@ Serialized CISM output must be byte-identical across invocations, excluding `gen
 | Sampling | Input at exactly sampleSize, sampleSize+1, 10× sampleSize. Every input from sampleSize+1 to 6× sampleSize keeps exactly sampleSize distinct records in input order, the head first (C-024). 3,840 records with sampleSize 2000 → `root.occurrences` 2000, and the raw CISM carries `sampling: { applied: true, inputSize: 3840, sampleSize: 2000, strategy: "strided" }`. |
 | JSON Schema output | Validate emitted schema against JSON Schema Draft 2020-12 meta-schema |
 | Large integers | JSON with value `9007199254740993` triggers `BIBSS-009` |
+| CSV dialect (C-027) | `a,b`, `a;b`, `a<TAB>b`, `a\|b` → `csv.delimiter` is that delimiter, `delimiterSource: "detected"`. `a^b` → `","`, `"fallback"`, `BIBSS-010`. `a;b` / `1,5;2,5` with `delimiter: ";"` → two columns, `"configured"`. An invalid `delimiter` → `BIBSS-005`, no CISM. |
+| Renamed CSV headers (C-029) | `a,a,b`, ` a,a ,b`, `a,a_1,a`, a header after blank lines, `"x,y","x,y"`, `"a",a` → each column kept under a distinct name, one `BIBSS-006` per rename, and `csv.renamedHeaders` lists them. |
+| Serialized source (C-028) | The raw CISM carries `inputSource` (`csv`, `json-array`, `json-object`, `json-value`) and `inputHash`, and `$id` is `urn:bibss:inferred:` + `inputHash`. |
 | Line breaks in strings (C-025) | A CSV column whose quoted cells hold several lines → `multilineCount` equals the number of such cells, the same for LF and CRLF files; every other column 0. JSON strings with LF, CRLF and CR each count once. A node without strings reports 0. |
 | Root arrays of values (C-023) | `[1,2,3]` → root primitive, `items: {"type": "integer"}`. `[{"a":1},5]` → root union. `[{"_value":"x"},5]` → the real `_value` key stays a property of the object member. `[null,{"a":1}]` → root object with `nullCount: 1`. Each input validates against its own schema. |
 
@@ -1032,7 +1081,9 @@ The `CISMRoot.version` field is a string following semantic versioning: `"major.
 - **Major** increments when the CISM structure changes in backward-incompatible ways (fields removed, semantics changed).
 - **Minor** increments when fields are added or optional semantics are extended.
 
-v1.6 is the current release. It adds `sampling` to the serialized CISM and `multilineCount` to every primitive node, and sampling keeps exactly `sampleSize` records (C-024, C-025). For unsampled input the only change is the two added fields. For sampled input the records selected differ from v1.5, so counts differ; `sampling.inputSize` and `sampling.sampleSize` say how many records the input held and how many were inferred from.
+v1.7 is the current release. The serialized CISM now says what input it describes: `inputSource`, `inputHash`, and for CSV the `csv` dialect (C-027, C-028). Renamed CSV headers are reported (C-029). Output for inputs without duplicate CSV headers is otherwise unchanged; a CSV with duplicate headers that v1.6 mishandled now keeps every column.
+
+v1.6 added `sampling` to the serialized CISM and `multilineCount` to every primitive node, and sampling keeps exactly `sampleSize` records (C-024, C-025). For unsampled input the only change is the two added fields. For sampled input the records selected differ from v1.5, so counts differ; `sampling.inputSize` and `sampling.sampleSize` say how many records the input held and how many were inferred from.
 
 v1.5 let the CISM root be any node kind (C-023). It is an `object` node exactly when every root value is an object, so consumers of CSV, JSON objects and arrays of objects see no change. A consumer that also accepts root arrays of values should check `root.kind` before reading `root.properties`.
 
@@ -1046,22 +1097,25 @@ Any tool that consumes CISM v1.x must be able to consume any CISM v1.y where y �
 
 ### 18.3 Behavioral Changes Across Versions
 
-| Behavior | v1.0 | v1.1 | v1.2 | v1.3 | v1.4 | v1.5 | v1.6 |
-|---|---|---|---|---|---|---|---|
-| CSV boolean matching | Papa Parse heuristic | Case-sensitive (`"true"` only) | No change | **Case-insensitive** (`"True"`, `"TRUE"`, etc.) | No change | No change | No change |
-| CSV scientific notation | Papa Parse heuristic | Narrowed to number | No change | **Remains string** (removed) | No change | No change | No change |
-| Array: objects with optional props | Union of shape signatures (2^P explosion) | Property-merge (single object) | No change | No change | No change | No change | No change |
-| Array: mixed primitives | Not clearly specified | Ambiguous | Widened via lattice, never union | No change | No change in the CISM | No change | No change |
-| Node IDs | Dot-delimited | RFC 6901 JSON Pointer | No change | No change | No change | No change | No change |
-| Union member bound | Unbounded | Bounded ≤7 | Formally bounded at 3 | No change | No change | No change | No change |
-| Type distribution | Not available | Not available | Not available | **`typeDistribution` on all primitive nodes** | No change | No change | No change |
-| Null counts | Not available | Not available | Not available | Undefined; objects excluded nulls from `occurrences` | **`nullCount` on every node; `occurrences` includes nulls for every kind** | No change | No change |
-| JSON Schema: mixed primitives | Lattice type | Lattice type | Lattice type | Lattice type (rejects narrower values) | **Every observed kind** | No change | No change |
-| JSON Schema: nullable object / array | Not mapped | Not mapped | Not mapped | Mapped from v1.3.2 | No change | No change | No change |
-| JSON root array of non-objects | Not recorded | Not recorded | Not recorded | Each value wrapped as `{ _value }` | No change | **Inferred directly; root may be any node kind** | No change |
-| Records kept by sampling | Not recorded | Not recorded | Not recorded | Stride rule; can exceed `sampleSize` | No change | No change | **Exactly `sampleSize`** |
-| `sampling` in the serialized CISM | Not recorded | Not recorded | Not recorded | Not serialized (§9.3) | No change | No change | **Always present; `sampleSize` is the records inferred from** |
-| Line breaks in string values | Not recorded | Not recorded | Not recorded | Not available | No change | No change | **`multilineCount` on every primitive node** |
+| Behavior | v1.0 | v1.1 | v1.2 | v1.3 | v1.4 | v1.5 | v1.6 | v1.7 |
+|---|---|---|---|---|---|---|---|---|
+| CSV boolean matching | Papa Parse heuristic | Case-sensitive (`"true"` only) | No change | **Case-insensitive** (`"True"`, `"TRUE"`, etc.) | No change | No change | No change | No change |
+| CSV scientific notation | Papa Parse heuristic | Narrowed to number | No change | **Remains string** (removed) | No change | No change | No change | No change |
+| Array: objects with optional props | Union of shape signatures (2^P explosion) | Property-merge (single object) | No change | No change | No change | No change | No change | No change |
+| Array: mixed primitives | Not clearly specified | Ambiguous | Widened via lattice, never union | No change | No change in the CISM | No change | No change | No change |
+| Node IDs | Dot-delimited | RFC 6901 JSON Pointer | No change | No change | No change | No change | No change | No change |
+| Union member bound | Unbounded | Bounded ≤7 | Formally bounded at 3 | No change | No change | No change | No change | No change |
+| Type distribution | Not available | Not available | Not available | **`typeDistribution` on all primitive nodes** | No change | No change | No change | No change |
+| Null counts | Not available | Not available | Not available | Undefined; objects excluded nulls from `occurrences` | **`nullCount` on every node; `occurrences` includes nulls for every kind** | No change | No change | No change |
+| JSON Schema: mixed primitives | Lattice type | Lattice type | Lattice type | Lattice type (rejects narrower values) | **Every observed kind** | No change | No change | No change |
+| JSON Schema: nullable object / array | Not mapped | Not mapped | Not mapped | Mapped from v1.3.2 | No change | No change | No change | No change |
+| JSON root array of non-objects | Not recorded | Not recorded | Not recorded | Each value wrapped as `{ _value }` | No change | **Inferred directly; root may be any node kind** | No change | No change |
+| Records kept by sampling | Not recorded | Not recorded | Not recorded | Stride rule; can exceed `sampleSize` | No change | No change | **Exactly `sampleSize`** | No change |
+| `sampling` in the serialized CISM | Not recorded | Not recorded | Not recorded | Not serialized (§9.3) | No change | No change | **Always present; `sampleSize` is the records inferred from** | No change |
+| Line breaks in string values | Not recorded | Not recorded | Not recorded | Not available | No change | No change | **`multilineCount` on every primitive node** | No change |
+| CSV delimiter in the CISM | Not recorded | Not recorded | Not recorded | Not available | No change | No change | No change | **`csv.delimiter` and `delimiterSource`; `delimiter` option** |
+| `inputSource`, `inputHash` serialized | Not recorded | Not recorded | Not recorded | Not specified | No change | No change | No change | **Specified and serialized** |
+| Duplicate CSV headers | Not recorded | Not recorded | Not recorded | Renamed by Papa Parse, no diagnostic | No change | No change | No change | **Renamed by BIBSS; `BIBSS-006`; `csv.renamedHeaders`** |
 
 ---
 
@@ -1193,6 +1247,7 @@ BIBSS v1.3 is complete when:
 10a. The soundness invariant (Section 17.3, item 3) holds, within its stated scope, for all test inputs (C-020, C-021).
 10b. The count invariant (Section 17.3, item 8) holds for all test inputs (C-022).
 10c. Sampling keeps exactly `sampleSize` records when it applies, and the raw CISM carries `sampling` (Section 10, C-024).
+10d. The raw CISM carries `inputSource` and `inputHash`, and for CSV input the `csv` dialect; renamed CSV headers are reported (Sections 7.1, 9.1, C-027, C-028, C-029).
 11. The distribution completeness invariant (Section 17.3, item 7) holds for all test inputs.
 12. CSV type narrowing follows Section 7.1.3 exactly, with no reliance on Papa Parse `dynamicTyping`.
 13. Node IDs conform to RFC 6901 and pass collision tests.
@@ -1279,7 +1334,7 @@ Serialized CISM (output of the reference implementation, with `generatedAt` fixe
 
 ```json
 {
-  "version": "1.6",
+  "version": "1.7",
   "generatedAt": "2026-02-28T12:00:00.000Z",
   "config": {
     "requiredThreshold": 1,
@@ -1288,6 +1343,8 @@ Serialized CISM (output of the reference implementation, with `generatedAt` fixe
     "maxSizeWarning": 10485760
   },
   "sampling": { "applied": false, "inputSize": 3, "sampleSize": 3 },
+  "inputSource": "json-array",
+  "inputHash": "d45ff1ab4299297f15bb57bc1acf210db3a086f9640c0b56ce608476eb244f34",
   "root": {
     "id": "#",
     "kind": "object",

@@ -93,6 +93,15 @@
             <option value="csv">CSV</option>
           </select>
         </label>
+        <label title="CSV only: skip delimiter detection">Delimiter
+          <select id="delimiter">
+            <option value="">Auto-detect</option>
+            <option value=",">Comma</option>
+            <option value=";">Semicolon</option>
+            <option value="&#9;">Tab</option>
+            <option value="|">Pipe</option>
+          </select>
+        </label>
         <label title="Fraction of records a field must appear in to be required">Required threshold
           <input id="threshold" type="number" min="0" max="1" step="0.05" value="1">
         </label>
@@ -121,7 +130,7 @@
     </section>
   </div>
 
-  <footer>BIBSS v1.6 · Brain-in-the-Box Schema Service · MIT License</footer>
+  <footer>BIBSS v1.7 · Brain-in-the-Box Schema Service · MIT License</footer>
 </div>
 
 <script type="module">
@@ -161,6 +170,7 @@
       emptyStringAsNull: $('emptyNull').checked,
     };
     if ($('format').value) config.format = $('format').value;
+    if ($('delimiter').value) config.delimiter = $('delimiter').value;
 
     const t0 = performance.now();
     const { cism, diagnostics } = BIBSS.infer(input.value, config);

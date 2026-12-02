@@ -3,8 +3,8 @@
  * Covers §8.2 (Primitive), §9.1 (CISM structures), §12.1 (diagnostic codes), §13 (InferConfig).
  */
 
-/** @type {"1.6"} CISM version constant (§9.1). */
-export const CISM_VERSION = "1.6";
+/** @type {"1.7"} CISM version constant (§9.1). */
+export const CISM_VERSION = "1.7";
 
 /**
  * Primitive type enumeration (§8.2).
@@ -25,6 +25,7 @@ export const DEFAULT_CONFIG = {
   sampleSize: 2000,
   maxSizeWarning: 10485760,
   format: undefined,
+  delimiter: undefined,
 };
 
 /** Diagnostic code constants (§12.1). */
@@ -38,15 +39,20 @@ export const DIAG = Object.freeze({
   EMPTY_INPUT:        "BIBSS-007",
   HETEROGENEOUS_KEYS: "BIBSS-008",
   PRECISION_LOSS:     "BIBSS-009",
+  CSV_DELIMITER_FALLBACK: "BIBSS-010",
 });
 
 /**
  * @typedef {Object} CISMRoot
- * @property {"1.6"} version
+ * @property {"1.7"} version
  * @property {string} generatedAt  ISO 8601 timestamp
  * @property {InferConfig} config
  * @property {{applied: boolean, inputSize: number, sampleSize: number, strategy?: "strided"}} [sampling]
  *   inputSize: records in the input; sampleSize: records inferred from (§10.3, C-024)
+ * @property {"csv"|"json-array"|"json-object"|"json-value"} inputSource  (§9.1, C-028)
+ * @property {string} inputHash  SHA-256 hex of the first 1024 input bytes (§11.1, C-028)
+ * @property {{delimiter: string, delimiterSource: "detected"|"fallback"|"configured", quoteChar: string,
+ *   renamedHeaders: Array<{column: number, header: string, name: string}>}} [csv]  CSV input only (§9.1, C-027, C-029)
  * @property {SchemaNode} root
  * @property {Map<string,SchemaNode>} nodeIndex  omitted from serialization
  */
@@ -83,6 +89,7 @@ export const DIAG = Object.freeze({
  * @property {number} sampleSize  default 2000
  * @property {number} maxSizeWarning  default 10485760
  * @property {"csv"|"json"|undefined} [format]  default undefined
+ * @property {string|undefined} [delimiter]  CSV delimiter; skips detection (§13, C-027). default undefined
  */
 
 /**

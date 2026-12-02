@@ -264,7 +264,7 @@ checkSound('[true,1,2.5,"s",null,[{}],{"k":[]}]', 'root array of every kind');
   assertEqual(cism?.sampling, { applied: true, inputSize: 3840, sampleSize: 2000, strategy: 'strided' }, 'C-024 sampling reports both counts');
   const raw = BIBSS.project(cism, 'cism');
   assertEqual(raw.sampling, cism.sampling, 'C-024 the cism adapter emits sampling');
-  assertEqual(Object.keys(raw), ['version', 'generatedAt', 'config', 'sampling', 'root'], 'C-024 raw CISM key order');
+  assertEqual(Object.keys(raw), ['version', 'generatedAt', 'config', 'sampling', 'inputSource', 'inputHash', 'csv', 'root'], 'C-024, C-027, C-028 raw CISM key order');
   const d = diagnostics.find(x => x.code === 'BIBSS-002');
   assert(d?.message === 'Sampling applied: 3840 records reduced to 2000', `C-024 diagnostic names the count kept (got ${d?.message})`);
   const small = BIBSS.project(BIBSS.infer('[{"a":1},{"a":2}]').cism, 'cism');

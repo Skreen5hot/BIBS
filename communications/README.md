@@ -42,5 +42,5 @@ These add to the protocol and do not change it.
    BIBSS, the reply cites the commit, and that commit adds a test that reproduces the reported
    input. The reply's `refs` bind the changed files by digest.
 4. **Spec changes are amendments.** A finding that changes behaviour or the CISM shape is answered
-   by an amendment to `BIBSS-V1.6-SPEC.md` (a changelog row whose ID continues the `C-0nn` series),
+   by an amendment to `BIBSS-V1.7-SPEC.md` (a changelog row whose ID continues the `C-0nn` series),
    and the amendment row cites the message id.

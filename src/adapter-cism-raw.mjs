@@ -40,6 +40,10 @@ export function toCismRaw(cism) {
   // §9.3, §10.3 (C-024): sampling travels with the serialized CISM, so a consumer can tell how
   // many records the input held and how many were inferred from.
   if (cism.sampling !== undefined) out.sampling = cism.sampling;
+  // §9.3 (C-027, C-028): what the input was, so a CISM read from a file is self-describing.
+  if (cism.inputSource !== undefined) out.inputSource = cism.inputSource;
+  if (cism.inputHash !== undefined) out.inputHash = cism.inputHash;
+  if (cism.csv !== undefined) out.csv = cism.csv;
   out.root = serializeNode(cism.root);
   return out;
 }

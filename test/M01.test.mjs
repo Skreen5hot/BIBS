@@ -75,7 +75,7 @@ assert(PRIMITIVES[3] === "number",  "lattice order[3] = number");
 assert(PRIMITIVES[4] === "string",  "lattice order[4] = string");
 
 // ── §9.1  CISM version constant ──────────────────────────────────────────────
-assert(CISM_VERSION === "1.6", "CISM_VERSION is '1.6'");
+assert(CISM_VERSION === "1.7", "CISM_VERSION is '1.7'");
 
 // ── §13  InferConfig defaults ────────────────────────────────────────────────
 assert(DEFAULT_CONFIG.requiredThreshold === 1.0,      "default requiredThreshold = 1.0");
@@ -83,6 +83,7 @@ assert(DEFAULT_CONFIG.emptyStringAsNull === true,     "default emptyStringAsNull
 assert(DEFAULT_CONFIG.sampleSize        === 2000,     "default sampleSize = 2000");
 assert(DEFAULT_CONFIG.maxSizeWarning    === 10485760, "default maxSizeWarning = 10485760");
 assert(DEFAULT_CONFIG.format            === undefined, "default format = undefined");
+assert(DEFAULT_CONFIG.delimiter         === undefined, "default delimiter = undefined (C-027)");
 
 // ── §12.1  Diagnostic code constants ─────────────────────────────────────────
 assert(DIAG.SIZE_WARNING       === "BIBSS-001", "BIBSS-001 SIZE_WARNING");
@@ -94,5 +95,6 @@ assert(DIAG.KEY_COLLISION      === "BIBSS-006", "BIBSS-006 KEY_COLLISION");
 assert(DIAG.EMPTY_INPUT        === "BIBSS-007", "BIBSS-007 EMPTY_INPUT");
 assert(DIAG.HETEROGENEOUS_KEYS === "BIBSS-008", "BIBSS-008 HETEROGENEOUS_KEYS");
 assert(DIAG.PRECISION_LOSS     === "BIBSS-009", "BIBSS-009 PRECISION_LOSS");
-// All 9 codes present
-assert(Object.values(DIAG).length === 9, "exactly 9 diagnostic codes");
+assert(DIAG.CSV_DELIMITER_FALLBACK === "BIBSS-010", "BIBSS-010 CSV_DELIMITER_FALLBACK (C-027)");
+// All 10 codes present
+assert(Object.values(DIAG).length === 10, "exactly 10 diagnostic codes");

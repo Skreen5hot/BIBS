@@ -56,6 +56,7 @@ function infer(input, config) {
 
     let records;
     let inputSource;
+    let csv;
 
     if (format === 'json') {
       const trimmed = rawInput.trimStart();
@@ -73,6 +74,7 @@ function infer(input, config) {
       }
       if (csvResult.records === null) return { cism: null, diagnostics };
       records = narrowRecords(csvResult.records);
+      csv = csvResult.csv;
     }
 
     const { sampled, samplingInfo } = sampleRecords(records, mergedConfig);
@@ -103,6 +105,8 @@ function infer(input, config) {
       inputSource,
       inputHash: sha256Hex(bytes.subarray(0, HASH_PREFIX_BYTES)),
     };
+    // §9.1 (C-027): the CSV dialect BIBSS read the input with. CSV input only.
+    if (csv !== undefined) cism.csv = csv;
 
     return { cism, diagnostics };
 
