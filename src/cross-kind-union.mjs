@@ -8,6 +8,7 @@ import { mergeObjectArray } from "./property-merge.mjs";
 import { inferArrayItemType, compositeKind, primitiveKind } from "./array-infer.mjs";
 import { unionMemberId, arrayItemId } from "./ids.mjs";
 import { DIAG } from "./types.mjs";
+import { countMultiline } from "./type-distribution.mjs";
 
 /**
  * Build a union SchemaNode for elements spanning multiple composite kinds (§8.5.4, Rule 3).
@@ -54,6 +55,7 @@ export function buildCrossKindUnion(elements, nodeId, requiredThreshold, diagnos
       occurrences: primitiveGroup.length,
       nullCount: 0,
       typeDistribution,
+      multilineCount: countMultiline(primitiveGroup),
     });
   }
 

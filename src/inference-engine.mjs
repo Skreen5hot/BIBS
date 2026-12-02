@@ -1,6 +1,6 @@
 import { rootId, childId, arrayItemId } from './ids.mjs';
 import { DEFAULT_CONFIG } from './types.mjs';
-import { accumulateDist, serializeDist, classifyForDist } from './type-distribution.mjs';
+import { accumulateDist, serializeDist, classifyForDist, countMultiline } from './type-distribution.mjs';
 import { foldResolve } from './primitive-resolve.mjs';
 import { compositeKind, inferArrayItemType } from './array-infer.mjs';
 import { buildCrossKindUnion } from './cross-kind-union.mjs';
@@ -14,7 +14,7 @@ function buildInferValue(config, diagnostics) {
     if (nonNulls.length === 0) {
       const dist = {};
       for (const v of values) accumulateDist(dist, v);
-      return { id: nodeId, kind: 'primitive', primitiveType: 'null', nullable: true, occurrences: values.length, nullCount, typeDistribution: serializeDist(dist) };
+      return { id: nodeId, kind: 'primitive', primitiveType: 'null', nullable: true, occurrences: values.length, nullCount, typeDistribution: serializeDist(dist), multilineCount: 0 };
     }
     const kindSet = new Set(nonNulls.map(compositeKind));
     if (kindSet.size === 1) {
@@ -23,7 +23,7 @@ function buildInferValue(config, diagnostics) {
         const dist = {};
         for (const v of values) accumulateDist(dist, v);
         const { type: primitiveType, nullable } = foldResolve(values.map(classifyForDist));
-        return { id: nodeId, kind: 'primitive', primitiveType, nullable, occurrences: values.length, nullCount, typeDistribution: serializeDist(dist) };
+        return { id: nodeId, kind: 'primitive', primitiveType, nullable, occurrences: values.length, nullCount, typeDistribution: serializeDist(dist), multilineCount: countMultiline(values) };
       }
       if (kind === 'object') {
         const result = mergeObjectArray(nonNulls, nodeId, config.requiredThreshold, inferValue);

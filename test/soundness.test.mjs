@@ -91,6 +91,10 @@ function checkCounts(node, errs = []) {
     if ((d.null ?? 0) !== node.nullCount) errs.push(`${at}: typeDistribution.null ≠ nullCount`);
     const sum = Object.values(d).reduce((a, b) => a + b, 0);
     if (sum !== node.occurrences) errs.push(`${at}: typeDistribution sums to ${sum}, occurrences ${node.occurrences}`);
+    // §9.4 (C-025): multilineCount counts string values only.
+    if (!Number.isInteger(node.multilineCount) || node.multilineCount < 0 || node.multilineCount > (d.string ?? 0)) {
+      errs.push(`${at}: multilineCount ${node.multilineCount} outside 0..${d.string ?? 0}`);
+    }
   }
   if (node.kind === 'object') {
     for (const e of node.properties) {
@@ -216,6 +220,57 @@ checkSound('[true,1,2.5,"s",null,[{}],{"k":[]}]', 'root array of every kind');
   assert(s?.type === 'integer' && validate(s, 5).length === 0, 'C-023 scalar root schema accepts the scalar');
 }
 
+// ── Line breaks in string values (C-025, NSC-BIBS-2026-12-02-multivalued-string-cells) ──
+{
+  const csv = 'Team ID,Team Name,App Codes,Maintainer\n'
+    + '1001,Platform Team,"APP1 - Customer Portal\nAPP2 - Billing System\nAPP3 - Reporting Platform",Jane Smith\n'
+    + '1002,Operations Team,"APP4 - Inventory System\nAPP5 - Scheduling System",John Doe\n'
+    + '1003,Support Team,,Alex Taylor\n';
+  const counts = text => {
+    const { cism } = BIBSS.infer(text, { format: 'csv' });
+    return Object.fromEntries((cism?.root.properties ?? []).map(e => [e.name, e.target.multilineCount]));
+  };
+  const want = { 'Team ID': 0, 'Team Name': 0, 'App Codes': 2, 'Maintainer': 0 };
+  assertEqual(counts(csv), want, 'C-025 NSC multi-line CSV cells: App Codes counts 2 values with a line break');
+  assertEqual(counts(csv.replace(/\n/g, '\r\n')), want, 'C-025 the same with CRLF line endings');
+  const { cism } = BIBSS.infer(csv, { format: 'csv' });
+  const raw = BIBSS.project(cism, 'cism');
+  const appCodes = raw.root.properties.find(e => e.name === 'App Codes').target;
+  assertEqual(Object.keys(appCodes).slice(-2), ['typeDistribution', 'multilineCount'], 'C-025 multilineCount follows typeDistribution in the raw CISM');
+}
+{
+  const r = checkSound(JSON.stringify([{ s: 'a\nb' }, { s: 'a\r\nb' }, { s: 'a\rb' }, { s: 'ab' }, { s: 5 }, { s: null }]), 'strings with line breaks');
+  const s = r?.cism.root.properties[0].target;
+  assert(s?.multilineCount === 3, `C-025 LF, CRLF and CR each count once (got ${s?.multilineCount})`);
+}
+{
+  const r = checkSound(JSON.stringify([{ a: ['x\ny', 'z', 1] }, { a: [{ b: 'p\nq' }] }]), 'line breaks in array items');
+  const items = r?.cism.root.properties[0].target.itemType;
+  assert(items?.kind === 'union', 'C-025 array items form a union');
+  assert(items?.members[0].multilineCount === 1, 'C-025 union primitive member counts its own string values');
+  const b = items?.members[1].properties[0].target;
+  assert(b?.multilineCount === 1, 'C-025 a string inside a union object member is counted');
+}
+{
+  const r = checkSound('[{"n":1},{"n":2.5},{"n":true}]', 'no strings');
+  assert(r?.cism.root.properties[0].target.multilineCount === 0, 'C-025 a node without strings reports 0');
+}
+
+// ── Sampling travels with the serialized CISM (C-024) ────────────────────────
+{
+  const csv = 'id,name\n' + Array.from({ length: 3840 }, (_, i) => `${i},n${i}`).join('\n') + '\n';
+  const { cism, diagnostics } = BIBSS.infer(csv, { format: 'csv' });
+  assert(cism?.root.occurrences === 2000, `C-024 3840 records, sampleSize 2000 → 2000 inferred from (got ${cism?.root.occurrences})`);
+  assertEqual(cism?.sampling, { applied: true, inputSize: 3840, sampleSize: 2000, strategy: 'strided' }, 'C-024 sampling reports both counts');
+  const raw = BIBSS.project(cism, 'cism');
+  assertEqual(raw.sampling, cism.sampling, 'C-024 the cism adapter emits sampling');
+  assertEqual(Object.keys(raw), ['version', 'generatedAt', 'config', 'sampling', 'root'], 'C-024 raw CISM key order');
+  const d = diagnostics.find(x => x.code === 'BIBSS-002');
+  assert(d?.message === 'Sampling applied: 3840 records reduced to 2000', `C-024 diagnostic names the count kept (got ${d?.message})`);
+  const small = BIBSS.project(BIBSS.infer('[{"a":1},{"a":2}]').cism, 'cism');
+  assertEqual(small.sampling, { applied: false, inputSize: 2, sampleSize: 2 }, 'C-024 unsampled input still carries its count');
+}
+
 // ── Seeded random corpus (deterministic: mulberry32) ─────────────────────────
 function mulberry32(seed) {
   return () => {
@@ -233,7 +288,7 @@ function randomValue(rnd, depth) {
     if (p < 0.35) return rnd() < 0.5;
     if (p < 0.55) return Math.floor(rnd() * 100) - 50;
     if (p < 0.7) return Math.round(rnd() * 1000) / 10;
-    return ['', 'a', 'b c', '0', 'true'][Math.floor(rnd() * 5)];
+    return ['', 'a', 'b c', '0', 'true', 'x' + String.fromCharCode(10) + 'y'][Math.floor(rnd() * 6)];
   }
   if (r < 0.75) {
     const o = {};

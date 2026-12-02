@@ -54,3 +54,17 @@ export function serializeDist(dist) {
   }
   return result;
 }
+
+/**
+ * Count the string values that contain a line break, LF or CR (§9.4, C-025).
+ * A value counts once however many line breaks it holds. Non-strings are not counted.
+ * @param {unknown[]} values
+ * @returns {number}
+ */
+export function countMultiline(values) {
+  let n = 0;
+  for (const v of values) {
+    if (typeof v === "string" && /[\n\r]/.test(v)) n++;
+  }
+  return n;
+}

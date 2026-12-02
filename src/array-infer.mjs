@@ -7,6 +7,7 @@
 import { foldResolve, isInteger } from "./primitive-resolve.mjs";
 import { mergeObjectArray } from "./property-merge.mjs";
 import { arrayItemId } from "./ids.mjs";
+import { countMultiline } from "./type-distribution.mjs";
 // Circular with cross-kind-union.mjs (it imports this module); safe because each side
 // calls the other only at run time, never while the modules are being evaluated.
 import { buildCrossKindUnion } from "./cross-kind-union.mjs";
@@ -73,6 +74,7 @@ export function inferArrayItemType(elements, nodeId, requiredThreshold, diagnost
       occurrences: elements.length,
       nullCount: nulls.length,
       typeDistribution: { null: nulls.length },
+      multilineCount: 0,
     };
   }
 
@@ -108,6 +110,7 @@ export function inferArrayItemType(elements, nodeId, requiredThreshold, diagnost
       occurrences: elements.length,
       nullCount: nulls.length,
       typeDistribution,
+      multilineCount: countMultiline(nonNulls),
     };
   }
 

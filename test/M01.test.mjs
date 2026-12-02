@@ -75,7 +75,7 @@ assert(PRIMITIVES[3] === "number",  "lattice order[3] = number");
 assert(PRIMITIVES[4] === "string",  "lattice order[4] = string");
 
 // ── §9.1  CISM version constant ──────────────────────────────────────────────
-assert(CISM_VERSION === "1.5", "CISM_VERSION is '1.5'");
+assert(CISM_VERSION === "1.6", "CISM_VERSION is '1.6'");
 
 // ── §13  InferConfig defaults ────────────────────────────────────────────────
 assert(DEFAULT_CONFIG.requiredThreshold === 1.0,      "default requiredThreshold = 1.0");

@@ -1,7 +1,7 @@
 import { serializeDist } from './type-distribution.mjs';
 
 // Declaration order per §9.1 SchemaNode interface
-const NODE_KEYS = ['id', 'kind', 'name', 'occurrences', 'nullCount', 'nullable', 'properties', 'itemType', 'primitiveType', 'typeDistribution', 'members'];
+const NODE_KEYS = ['id', 'kind', 'name', 'occurrences', 'nullCount', 'nullable', 'properties', 'itemType', 'primitiveType', 'typeDistribution', 'multilineCount', 'members'];
 // Declaration order per §9.1 SchemaEdge interface
 const EDGE_KEYS = ['name', 'target', 'required', 'occurrences', 'totalPopulation'];
 
@@ -36,10 +36,10 @@ function serializeEdge(edge) {
 }
 
 export function toCismRaw(cism) {
-  return {
-    version: cism.version,
-    generatedAt: cism.generatedAt,
-    config: cism.config,
-    root: serializeNode(cism.root),
-  };
+  const out = { version: cism.version, generatedAt: cism.generatedAt, config: cism.config };
+  // §9.3, §10.3 (C-024): sampling travels with the serialized CISM, so a consumer can tell how
+  // many records the input held and how many were inferred from.
+  if (cism.sampling !== undefined) out.sampling = cism.sampling;
+  out.root = serializeNode(cism.root);
+  return out;
 }

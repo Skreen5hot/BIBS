@@ -1,6 +1,6 @@
 // M11 test suite
 // Spec coverage: §10.1 (deterministic strided sampling), §10.2 (merge semantics / single flat population), §10.3 (sample indicator)
-import { assert } from './_assert.mjs';
+import { assert, assertEqual } from './_assert.mjs';
 import { sampleRecords } from '../src/sampling.mjs';
 import { DIAG } from '../src/types.mjs';
 
@@ -75,3 +75,29 @@ assert(rTenX.sampled.every(r => !Array.isArray(r) && typeof r === 'object'),
 // ── §10.3  BIBSS-002 diagnostic code available for caller ────────────────────
 assert(DIAG.SAMPLING_APPLIED === 'BIBSS-002',
   '§10.3: DIAG.SAMPLING_APPLIED is BIBSS-002 (caller emits when samplingInfo.applied is true)');
+
+// ── §10.1 (C-024, NSC-BIBS-2026-12-02-sample-size-and-input-count): exactly sampleSize ──
+// v1.5 kept 2420 of 3840 records with sampleSize 2000, and did not reduce 2001..3999 at all.
+{
+  const want = { 2001: 2000, 2999: 2000, 3840: 2000, 3999: 2000, 4000: 2000, 5999: 2000, 10000: 2000 };
+  for (const [n, size] of Object.entries(want)) {
+    const r = sampleRecords(makeRecords(Number(n)), { sampleSize: 2000 });
+    assert(r.sampled.length === size, `C-024: ${n} records, sampleSize 2000 → ${size} kept (got ${r.sampled.length})`);
+    assert(r.samplingInfo.sampleSize === r.sampled.length, `C-024: ${n} records: samplingInfo.sampleSize is the count kept`);
+  }
+  let bad = 0;
+  for (const s of [1, 2, 3, 7, 10, 11]) {
+    for (let n = s + 1; n <= s * 6 + 3; n++) {
+      const ids = sampleRecords(makeRecords(n), { sampleSize: s }).sampled.map(r => r.id);
+      const head = Math.floor(s / 2);
+      const ok = ids.length === s
+        && ids.every((id, i) => i === 0 || id > ids[i - 1])
+        && ids.slice(0, head).every((id, i) => id === i)
+        && ids[ids.length - 1] < n;
+      if (!ok && ++bad <= 3) assert(false, `C-024: sampleSize ${s}, ${n} records → ${JSON.stringify(ids)}`);
+    }
+  }
+  assert(bad === 0, `C-024: ${bad} (sampleSize, input) pairs not exactly sampleSize distinct ascending records with the head kept`);
+  const none = sampleRecords(makeRecords(7), { sampleSize: S });
+  assertEqual(none.samplingInfo, { applied: false, inputSize: 7, sampleSize: 7 }, 'C-024: not applied still reports both counts');
+}

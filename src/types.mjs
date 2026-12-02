@@ -3,8 +3,8 @@
  * Covers §8.2 (Primitive), §9.1 (CISM structures), §12.1 (diagnostic codes), §13 (InferConfig).
  */
 
-/** @type {"1.5"} CISM version constant (§9.1). */
-export const CISM_VERSION = "1.5";
+/** @type {"1.6"} CISM version constant (§9.1). */
+export const CISM_VERSION = "1.6";
 
 /**
  * Primitive type enumeration (§8.2).
@@ -42,9 +42,11 @@ export const DIAG = Object.freeze({
 
 /**
  * @typedef {Object} CISMRoot
- * @property {"1.5"} version
+ * @property {"1.6"} version
  * @property {string} generatedAt  ISO 8601 timestamp
  * @property {InferConfig} config
+ * @property {{applied: boolean, inputSize: number, sampleSize: number, strategy?: "strided"}} [sampling]
+ *   inputSize: records in the input; sampleSize: records inferred from (§10.3, C-024)
  * @property {SchemaNode} root
  * @property {Map<string,SchemaNode>} nodeIndex  omitted from serialization
  */
@@ -61,6 +63,7 @@ export const DIAG = Object.freeze({
  * @property {SchemaNode|null} [itemType]  kind=array
  * @property {Primitive} [primitiveType]  kind=primitive
  * @property {Partial<Record<Primitive,number>>} [typeDistribution]  kind=primitive
+ * @property {number} [multilineCount]  kind=primitive: string values containing LF or CR (§9.4, C-025)
  * @property {SchemaNode[]} [members]  kind=union, max 3
  */
 

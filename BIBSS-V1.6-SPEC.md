@@ -1,15 +1,25 @@
 # Brain-in-the-Box Schema Service (BIBSS)
 
-## Technical Specification — Version 1.5
+## Technical Specification — Version 1.6
 
 **Status:** Draft  
 **Author:** Aaron  
 **Date:** 2026-12-02 (v1.3: 2026-02-28)  
 **FNSR Component:** Structural Inference Layer  
 **Edge-Canonical Compliance:** Full  
-**Supersedes:** BIBSS v1.4
+**Supersedes:** BIBSS v1.5
 
 ---
+
+## Changelog from v1.5 (v1.6, 2026-12-02)
+
+Requested by the NSC Validator team: C-024 answers `NSC-BIBS-2026-12-02-sample-size-and-input-count` and C-025 answers `NSC-BIBS-2026-12-02-multivalued-string-cells`. The serialized CISM gains fields, so `version` becomes `"1.6"` (§18.1).
+
+| ID | Section(s) | Severity | Change |
+|---|---|---|---|
+| C-024 | 9.1, 9.3, 10.1, 10.3, 11.2, 17.2, 18, 21 | **High** | Sampling keeps exactly `sampleSize` records, as §10.1 already said. The v1.5 stride, `floor(remaining / (sampleSize / 2))`, kept more: 2,420 of 3,840 records with `sampleSize` 2000, and every input below 1.5 × `sampleSize` was not reduced at all. The tail is now taken at evenly spaced positions. `sampling.sampleSize` is the number of records inferred from (v1.5 echoed the configured value). `sampling` is always present, and the raw CISM adapter now emits it (v1.5 dropped it), so the input count travels with the serialized CISM. |
+| C-025 | 2.4, 6.1, 9.1, 9.4, 17.2, 17.3, 18 | **Major** | Every primitive node carries `multilineCount`: how many of its string values contain a line break (LF or CR). It is a count of a character class, kept beside `typeDistribution`; BIBSS does not split values, infer a delimiter, or change a node's kind or type because of it. §6.1 now states that line breaks inside quoted CSV fields are preserved. |
+| C-026 | Appendix B | Minor | Appendix B regenerated from the reference implementation. Earlier versions showed the records under an `array` root with item IDs `#/[]/…` and edges with `target` last, which contradicted §9.1, §9.2 and C-023. |
 
 ## Changelog from v1.4 (v1.5, 2026-12-02)
 
@@ -84,6 +94,9 @@ Clarifications and conformance fixes. No change to inference behavior or to the 
 | v1.4 | C-021 | 11.1, 17.3, 22.6 | High | JSON Schema lists every observed primitive kind; invariant 3 holds strictly |
 | v1.4 | C-022 | 9.1, 9.3, 9.4, 17.3, 18 | High | `occurrences` counts nulls for every kind; `nullCount` and `nullable` on every node; CISM 1.4 |
 | v1.5 | C-023 | 6.2, 7.2, 8.6, 9.1, 11.1, 17.2, 18 | High | Root arrays of non-objects inferred directly; `_value` wrapping removed; root may be any node kind; CISM 1.5 |
+| v1.6 | C-024 | 9.1, 9.3, 10.1, 10.3, 11.2, 17.2, 18, 21 | High | Sampling keeps exactly `sampleSize` records; `sampling` always present, reports records inferred from, and is serialized; CISM 1.6 |
+| v1.6 | C-025 | 2.4, 6.1, 9.1, 9.4, 17.2, 17.3, 18 | Major | `multilineCount` on every primitive node |
+| v1.6 | C-026 | Appendix B | Minor | Appendix B regenerated from the reference implementation |
 
 ---
 
@@ -116,6 +129,8 @@ BIBSS is an inference engine with projection adapters. It is not a converter, no
 ### 2.4 Structural Purity
 
 BIBSS performs **structural inference only**. It observes the kinds of values (object, array, string, number, boolean, null) and their relationships (nesting, co-occurrence, optionality). It does not interpret the meaning of field names, the format of string values, or the domain semantics of data patterns. The string `"2026-01-15"` is a string. The field name `"email"` is an opaque key. Semantic enrichment is the responsibility of downstream annotation layers or output adapters (see Section 20).
+
+**One character-level count (C-025).** For each primitive node BIBSS counts the string values that contain a line break (`multilineCount`, §9.4). This is an observation of a character class, not a reading of the value: BIBSS does not split values, infer a delimiter or a cardinality, or change a node's kind or type because of it. The line break is singled out because a tabular source uses it to hold several values in one cell (a multi-line spreadsheet cell), and without the count such a column is indistinguishable in the CISM from a column of one-line strings. What the line breaks mean is for the consumer to decide.
 
 ### 2.5 Clean-Input Assumption
 
@@ -206,6 +221,7 @@ Each stage is a pure function. The pipeline is: `Input → Parse → Normalize �
 - Delimiter: Auto-detected by Papa Parse (comma, tab, pipe, semicolon)
 - Header: First row is treated as header. **Headerless CSV is not supported in v1.3.**
 - Structure: Flat tabular only. CSV does not produce nested CISM objects.
+- Line breaks inside a quoted field are part of the value and are preserved verbatim (LF, CR or CRLF). They do not end the record. Trimming (§7) removes leading and trailing whitespace, line breaks included. The CISM counts the values that keep a line break (§9.4, C-025).
 - Maximum recommended size: 10MB. Above 10MB, the service emits a warning via the diagnostic channel but does not refuse processing.
 - **Pre-processing assumed.** BIBSS expects CSV input to be free of domain-specific formatting (currency symbols, locale-specific thousand separators, etc.). See Section 2.5.
 
@@ -547,9 +563,10 @@ The CISM is the sole internal representation. All outputs are projections of thi
 
 ```typescript
 interface CISMRoot {
-  version: "1.5"
+  version: "1.6"
   generatedAt: string          // ISO 8601 timestamp of generation (excluded from the determinism contract, §2.1)
   config: InferConfig          // The configuration used to produce this CISM
+  sampling: Sampling           // Always present (§10.3, C-024)
   root: SchemaNode             // id "#". Describes one root value (C-023): an "object" node
                                // when every root value is an object (the records); otherwise
                                // whatever §8.5 gives for the root values: "primitive", "array",
@@ -574,6 +591,7 @@ interface SchemaNode {
   // kind: "primitive"
   primitiveType?: Primitive
   typeDistribution?: Record<Primitive, number>  // See Section 9.4
+  multilineCount?: number      // String values containing a line break (C-025, §9.4)
 
   // kind: "union"
   members?: SchemaNode[]       // One per distinct composite kind (max 3; see Section 8.5.4).
@@ -638,7 +656,7 @@ These are distinct strings. No collision is possible for any valid JSON key, bec
 
 ### 9.3 Serialization
 
-The CISM is serializable to JSON. The `nodeIndex` map is omitted from serialization (it is reconstructable from the tree). The serialized form includes `version`, `generatedAt`, `config`, and `root`.
+The CISM is serializable to JSON. The `nodeIndex` map is omitted from serialization (it is reconstructable from the tree). The serialized form includes `version`, `generatedAt`, `config`, `sampling` (C-024) and `root`, in that order.
 
 Serialization must be deterministic (apart from the value of `generatedAt`, §2.1): property keys are emitted in declaration order as defined in Section 9.1, arrays preserve insertion order, and no non-deterministic metadata (e.g., runtime memory addresses) may appear. Within `typeDistribution` objects, keys are emitted in lattice order: `null`, `boolean`, `integer`, `number`, `string`. Only keys with non-zero counts are included.
 
@@ -661,6 +679,8 @@ The `typeDistribution` field on `SchemaNode` records the count of each primitive
 
 **Serialization:** Keys appear in lattice order (`null`, `boolean`, `integer`, `number`, `string`). Zero-count keys are omitted. The sum of all values in `typeDistribution` equals `occurrences`, and its `null` count (0 when absent) equals the node's `nullCount` (C-022).
 
+**Line breaks (C-025):** Every primitive node also carries `multilineCount`, the number of its string values that contain at least one line break (LF, U+000A, or CR, U+000D). A value counts once however many line breaks it holds. Values of other kinds are not counted, so `0 ≤ multilineCount ≤ typeDistribution.string` (0 when absent), and a node with no string values reports 0. The count is taken on the value as inference sees it, after normalization (§7): a CSV cell's leading and trailing line breaks are trimmed away and not counted. `multilineCount` is serialized directly after `typeDistribution`. It is a count, like `typeDistribution`; BIBSS draws no conclusion from it (§2.4).
+
 **Example:** A CSV column with 100 rows: 95 parse as integer, 3 parse as string, 2 are empty (null):
 
 ```json
@@ -682,11 +702,11 @@ The lattice resolves `integer + string → string`, so `primitiveType` is `"stri
 
 When the input record count exceeds `sampleSize` (default: 2000), BIBSS applies deterministic strided sampling:
 
-1. Always include the first `floor(sampleSize / 2)` records.
-2. For the remaining records, compute a stride: `stride = floor(remainingRecords / (sampleSize / 2))`.
-3. Select every `stride`-th record from the remainder.
+1. Include the first `head = floor(sampleSize / 2)` records.
+2. Let `remaining = inputSize − head` and `tail = sampleSize − head`.
+3. For `i` from 0 to `tail − 1`, include the record at position `head + floor(i × remaining / tail)`.
 
-This produces exactly `sampleSize` records (±1 due to integer rounding) with no randomness.
+This produces exactly `sampleSize` records, in input order, with no randomness. The positions are distinct because `remaining > tail` whenever the input exceeds `sampleSize`. (C-024. v1.5 used `stride = floor(remaining / (sampleSize / 2))` and took every `stride`-th record, which kept more than `sampleSize` records whenever the division was not exact: 2,420 of 3,840 with `sampleSize` 2000. When `sampleSize` is even and `remaining` is a multiple of `tail`, the two rules select the same records.)
 
 **Rationale:** Strided sampling is the mathematically correct choice given the determinism contract. Any randomized approach (even with a seeded PRNG) introduces implementation-specific behavior across JavaScript runtimes. Strided sampling is fully specified by the input length and `sampleSize`; two implementations given the same inputs must select the same records.
 
@@ -696,21 +716,19 @@ The sampled records are treated as a **single flat population**. The inference e
 
 ### 10.3 Sample Indicator
 
-When sampling is applied, the CISM root includes:
+The CISM root always includes `sampling` (C-024):
 
 ```typescript
-interface CISMRoot {
-  // ... existing fields ...
-  sampling?: {
-    applied: boolean
-    inputSize: number
-    sampleSize: number
-    strategy: "strided"
-  }
+interface Sampling {
+  applied: boolean
+  inputSize: number            // Records (root values) in the input
+  sampleSize: number           // Records inferred from: the configured sampleSize when applied,
+                               // inputSize otherwise
+  strategy?: "strided"         // Present when applied
 }
 ```
 
-This allows downstream consumers to know that the schema was inferred from a subset.
+This allows downstream consumers to know whether the schema was inferred from a subset, and how large the source was. Every count in the CISM (`occurrences`, `nullCount`, `typeDistribution`, `multilineCount`, edge counts) is a count over the `sampleSize` records inferred from. The `BIBSS-002` diagnostic names both numbers. The raw CISM adapter serializes `sampling` (§9.3, §11.2). (In v1.5 `sampling.sampleSize` echoed the configured value, which could differ from the records inferred from, and the raw CISM adapter dropped `sampling`.)
 
 ---
 
@@ -772,7 +790,7 @@ The `$id` hash is the lowercase hexadecimal SHA-256 digest of the first 1024 byt
 
 ### 11.2 Raw CISM Adapter
 
-Emits the CISM as a JSON document, as defined in Section 9.3. This is the identity adapter. The `typeDistribution` field is included in the raw CISM output.
+Emits the CISM as a JSON document, as defined in Section 9.3. This is the identity adapter. The `typeDistribution` and `multilineCount` fields are included in the raw CISM output, and so is `sampling` (C-024).
 
 ### 11.3 Adapter Registry
 
@@ -982,9 +1000,10 @@ Serialized CISM output must be byte-identical across invocations, excluding `gen
 | typeDistribution (JSON) | JSON field with integers in 50 records and numbers in 50 → `typeDistribution: { "integer": 50, "number": 50 }`. Verify distribution works for JSON, not only CSV. |
 | typeDistribution (arrays) | Array `[1, 2, "x"]` → `typeDistribution: { "integer": 2, "string": 1 }` on the primitive itemType node. |
 | Node identity (RFC 6901) | Key `"user.name"` and nested `user.name` produce distinct IDs. Key `"a/b"` is escaped as `a~1b`. Key `"a~b"` is escaped as `a~0b`. |
-| Sampling | Input at exactly sampleSize, sampleSize+1, 10× sampleSize |
+| Sampling | Input at exactly sampleSize, sampleSize+1, 10× sampleSize. Every input from sampleSize+1 to 6× sampleSize keeps exactly sampleSize distinct records in input order, the head first (C-024). 3,840 records with sampleSize 2000 → `root.occurrences` 2000, and the raw CISM carries `sampling: { applied: true, inputSize: 3840, sampleSize: 2000, strategy: "strided" }`. |
 | JSON Schema output | Validate emitted schema against JSON Schema Draft 2020-12 meta-schema |
 | Large integers | JSON with value `9007199254740993` triggers `BIBSS-009` |
+| Line breaks in strings (C-025) | A CSV column whose quoted cells hold several lines → `multilineCount` equals the number of such cells, the same for LF and CRLF files; every other column 0. JSON strings with LF, CRLF and CR each count once. A node without strings reports 0. |
 | Root arrays of values (C-023) | `[1,2,3]` → root primitive, `items: {"type": "integer"}`. `[{"a":1},5]` → root union. `[{"_value":"x"},5]` → the real `_value` key stays a property of the object member. `[null,{"a":1}]` → root object with `nullCount: 1`. Each input validates against its own schema. |
 
 ### 17.3 Property-Based Invariants
@@ -1000,7 +1019,7 @@ For any valid input `I` and config `C`:
 5. **No CISM produced by `infer()` contains a `union` node where all members have `kind: "primitive"`.** (Lattice-widening invariant from v1.2.)
 6. **Every `union` node has at most 3 members.** (Composite-kind bound from v1.2.)
 7. **For every primitive `SchemaNode` with `typeDistribution`, the sum of all values in `typeDistribution` equals `occurrences`.** (Distribution completeness invariant from v1.3.)
-8. **Counts agree on every node (C-022).** `0 ≤ nullCount ≤ occurrences`; `nullable === (nullCount > 0)`; a primitive's `typeDistribution.null` (0 when absent) equals `nullCount`; every edge of an object has `totalPopulation === occurrences − nullCount` and `occurrences === target.occurrences`; a union's members hold no nulls and their `occurrences` plus the union's `nullCount` equal the union's `occurrences`.
+8. **Counts agree on every node (C-022).** `0 ≤ nullCount ≤ occurrences`; `nullable === (nullCount > 0)`; a primitive's `typeDistribution.null` (0 when absent) equals `nullCount`; every edge of an object has `totalPopulation === occurrences − nullCount` and `occurrences === target.occurrences`; a union's members hold no nulls and their `occurrences` plus the union's `nullCount` equal the union's `occurrences`; a primitive's `multilineCount` is between 0 and its `typeDistribution.string` (0 when absent) (C-025).
 
 ---
 
@@ -1013,7 +1032,9 @@ The `CISMRoot.version` field is a string following semantic versioning: `"major.
 - **Major** increments when the CISM structure changes in backward-incompatible ways (fields removed, semantics changed).
 - **Minor** increments when fields are added or optional semantics are extended.
 
-v1.5 is the current release. The CISM root may now be any node kind (C-023). It is an `object` node exactly when every root value is an object, so consumers of CSV, JSON objects and arrays of objects see no change. A consumer that also accepts root arrays of values should check `root.kind` before reading `root.properties`.
+v1.6 is the current release. It adds `sampling` to the serialized CISM and `multilineCount` to every primitive node, and sampling keeps exactly `sampleSize` records (C-024, C-025). For unsampled input the only change is the two added fields. For sampled input the records selected differ from v1.5, so counts differ; `sampling.inputSize` and `sampling.sampleSize` say how many records the input held and how many were inferred from.
+
+v1.5 let the CISM root be any node kind (C-023). It is an `object` node exactly when every root value is an object, so consumers of CSV, JSON objects and arrays of objects see no change. A consumer that also accepts root arrays of values should check `root.kind` before reading `root.properties`.
 
 v1.4 added `nullCount` to every node and made `nullable` present on every node. One count changed meaning: an **object** node's `occurrences` includes the nulls observed at its position (v1.3 implementations excluded them). A consumer that derived an object's null count as edge `occurrences` minus node `occurrences` should read `nullCount` instead. The non-null population is `occurrences − nullCount`, which is also every child edge's `totalPopulation`.
 
@@ -1025,19 +1046,22 @@ Any tool that consumes CISM v1.x must be able to consume any CISM v1.y where y �
 
 ### 18.3 Behavioral Changes Across Versions
 
-| Behavior | v1.0 | v1.1 | v1.2 | v1.3 | v1.4 | v1.5 |
-|---|---|---|---|---|---|---|
-| CSV boolean matching | Papa Parse heuristic | Case-sensitive (`"true"` only) | No change | **Case-insensitive** (`"True"`, `"TRUE"`, etc.) | No change | No change |
-| CSV scientific notation | Papa Parse heuristic | Narrowed to number | No change | **Remains string** (removed) | No change | No change |
-| Array: objects with optional props | Union of shape signatures (2^P explosion) | Property-merge (single object) | No change | No change | No change | No change |
-| Array: mixed primitives | Not clearly specified | Ambiguous | Widened via lattice, never union | No change | No change in the CISM | No change |
-| Node IDs | Dot-delimited | RFC 6901 JSON Pointer | No change | No change | No change | No change |
-| Union member bound | Unbounded | Bounded ≤7 | Formally bounded at 3 | No change | No change | No change |
-| Type distribution | Not available | Not available | Not available | **`typeDistribution` on all primitive nodes** | No change | No change |
-| Null counts | Not available | Not available | Not available | Undefined; objects excluded nulls from `occurrences` | **`nullCount` on every node; `occurrences` includes nulls for every kind** | No change |
-| JSON Schema: mixed primitives | Lattice type | Lattice type | Lattice type | Lattice type (rejects narrower values) | **Every observed kind** | No change |
-| JSON Schema: nullable object / array | Not mapped | Not mapped | Not mapped | Mapped from v1.3.2 | No change | No change |
-| JSON root array of non-objects | Not recorded | Not recorded | Not recorded | Each value wrapped as `{ _value }` | No change | **Inferred directly; root may be any node kind** |
+| Behavior | v1.0 | v1.1 | v1.2 | v1.3 | v1.4 | v1.5 | v1.6 |
+|---|---|---|---|---|---|---|---|
+| CSV boolean matching | Papa Parse heuristic | Case-sensitive (`"true"` only) | No change | **Case-insensitive** (`"True"`, `"TRUE"`, etc.) | No change | No change | No change |
+| CSV scientific notation | Papa Parse heuristic | Narrowed to number | No change | **Remains string** (removed) | No change | No change | No change |
+| Array: objects with optional props | Union of shape signatures (2^P explosion) | Property-merge (single object) | No change | No change | No change | No change | No change |
+| Array: mixed primitives | Not clearly specified | Ambiguous | Widened via lattice, never union | No change | No change in the CISM | No change | No change |
+| Node IDs | Dot-delimited | RFC 6901 JSON Pointer | No change | No change | No change | No change | No change |
+| Union member bound | Unbounded | Bounded ≤7 | Formally bounded at 3 | No change | No change | No change | No change |
+| Type distribution | Not available | Not available | Not available | **`typeDistribution` on all primitive nodes** | No change | No change | No change |
+| Null counts | Not available | Not available | Not available | Undefined; objects excluded nulls from `occurrences` | **`nullCount` on every node; `occurrences` includes nulls for every kind** | No change | No change |
+| JSON Schema: mixed primitives | Lattice type | Lattice type | Lattice type | Lattice type (rejects narrower values) | **Every observed kind** | No change | No change |
+| JSON Schema: nullable object / array | Not mapped | Not mapped | Not mapped | Mapped from v1.3.2 | No change | No change | No change |
+| JSON root array of non-objects | Not recorded | Not recorded | Not recorded | Each value wrapped as `{ _value }` | No change | **Inferred directly; root may be any node kind** | No change |
+| Records kept by sampling | Not recorded | Not recorded | Not recorded | Stride rule; can exceed `sampleSize` | No change | No change | **Exactly `sampleSize`** |
+| `sampling` in the serialized CISM | Not recorded | Not recorded | Not recorded | Not serialized (§9.3) | No change | No change | **Always present; `sampleSize` is the records inferred from** |
+| Line breaks in string values | Not recorded | Not recorded | Not recorded | Not available | No change | No change | **`multilineCount` on every primitive node** |
 
 ---
 
@@ -1168,6 +1192,7 @@ BIBSS v1.3 is complete when:
 10. The union-bound invariant (Section 17.3, item 6) holds for all test inputs.
 10a. The soundness invariant (Section 17.3, item 3) holds, within its stated scope, for all test inputs (C-020, C-021).
 10b. The count invariant (Section 17.3, item 8) holds for all test inputs (C-022).
+10c. Sampling keeps exactly `sampleSize` records when it applies, and the raw CISM carries `sampling` (Section 10, C-024).
 11. The distribution completeness invariant (Section 17.3, item 7) holds for all test inputs.
 12. CSV type narrowing follows Section 7.1.3 exactly, with no reliance on Papa Parse `dynamicTyping`.
 13. Node IDs conform to RFC 6901 and pass collision tests.
@@ -1250,95 +1275,91 @@ Input JSON:
 ]
 ```
 
-Serialized CISM:
+Serialized CISM (output of the reference implementation, with `generatedAt` fixed; C-026):
 
 ```json
 {
-  "version": "1.5",
+  "version": "1.6",
   "generatedAt": "2026-02-28T12:00:00.000Z",
   "config": {
-    "requiredThreshold": 1.0,
+    "requiredThreshold": 1,
     "emptyStringAsNull": true,
     "sampleSize": 2000,
     "maxSizeWarning": 10485760
   },
+  "sampling": { "applied": false, "inputSize": 3, "sampleSize": 3 },
   "root": {
     "id": "#",
-    "kind": "array",
-    "name": "root",
+    "kind": "object",
     "occurrences": 3,
     "nullCount": 0,
     "nullable": false,
-    "itemType": {
-      "id": "#/[]",
-      "kind": "object",
-      "name": "item",
-      "occurrences": 3,
-      "nullCount": 0,
-      "nullable": false,
-      "properties": [
-        {
-          "name": "id",
-          "required": true,
+    "properties": [
+      {
+        "name": "id",
+        "target": {
+          "id": "#/id",
+          "kind": "primitive",
           "occurrences": 3,
-          "totalPopulation": 3,
-          "target": {
-            "id": "#/[]/id",
-            "kind": "primitive",
-            "occurrences": 3,
-            "nullCount": 0,
-            "nullable": false,
-            "primitiveType": "integer",
-            "typeDistribution": { "integer": 3 }
-          }
+          "nullCount": 0,
+          "nullable": false,
+          "primitiveType": "integer",
+          "typeDistribution": { "integer": 3 },
+          "multilineCount": 0
         },
-        {
-          "name": "name",
-          "required": true,
+        "required": true,
+        "occurrences": 3,
+        "totalPopulation": 3
+      },
+      {
+        "name": "name",
+        "target": {
+          "id": "#/name",
+          "kind": "primitive",
           "occurrences": 3,
-          "totalPopulation": 3,
-          "target": {
-            "id": "#/[]/name",
-            "kind": "primitive",
-            "occurrences": 3,
-            "nullCount": 1,
-            "nullable": true,
-            "primitiveType": "string",
-            "typeDistribution": { "null": 1, "string": 2 }
-          }
+          "nullCount": 1,
+          "nullable": true,
+          "primitiveType": "string",
+          "typeDistribution": { "null": 1, "string": 2 },
+          "multilineCount": 0
         },
-        {
-          "name": "active",
-          "required": false,
+        "required": true,
+        "occurrences": 3,
+        "totalPopulation": 3
+      },
+      {
+        "name": "active",
+        "target": {
+          "id": "#/active",
+          "kind": "primitive",
           "occurrences": 2,
-          "totalPopulation": 3,
-          "target": {
-            "id": "#/[]/active",
-            "kind": "primitive",
-            "occurrences": 2,
-            "nullCount": 0,
-            "nullable": false,
-            "primitiveType": "boolean",
-            "typeDistribution": { "boolean": 2 }
-          }
+          "nullCount": 0,
+          "nullable": false,
+          "primitiveType": "boolean",
+          "typeDistribution": { "boolean": 2 },
+          "multilineCount": 0
         },
-        {
-          "name": "role",
-          "required": false,
+        "required": false,
+        "occurrences": 2,
+        "totalPopulation": 3
+      },
+      {
+        "name": "role",
+        "target": {
+          "id": "#/role",
+          "kind": "primitive",
           "occurrences": 2,
-          "totalPopulation": 3,
-          "target": {
-            "id": "#/[]/role",
-            "kind": "primitive",
-            "occurrences": 2,
-            "nullCount": 0,
-            "nullable": false,
-            "primitiveType": "string",
-            "typeDistribution": { "string": 2 }
-          }
-        }
-      ]
-    }
+          "nullCount": 0,
+          "nullable": false,
+          "primitiveType": "string",
+          "typeDistribution": { "string": 2 },
+          "multilineCount": 0
+        },
+        "required": false,
+        "occurrences": 2,
+        "totalPopulation": 3
+      }
+    ]
   }
 }
 ```
