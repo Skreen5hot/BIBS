@@ -3,7 +3,7 @@ import { detectFormat, parseJson } from './json-normalize.mjs';
 import { normalizeCSV } from './csv-normalize.mjs';
 import { narrowRecords } from './csv-narrow.mjs';
 import { sampleRecords } from './sampling.mjs';
-import { inferSchema } from './inference-engine.mjs';
+import { inferRoot } from './inference-engine.mjs';
 import { createAdapterRegistry } from './adapter-registry.mjs';
 import { toJsonSchema } from './adapter-jsonschema.mjs';
 import { toCismRaw } from './adapter-cism-raw.mjs';
@@ -59,7 +59,8 @@ function infer(input, config) {
 
     if (format === 'json') {
       const trimmed = rawInput.trimStart();
-      inputSource = trimmed.startsWith('[') ? 'json-array' : 'json-object';
+      // §11.1 (C-023): a scalar root (reachable only with format "json") is a "json-value".
+      inputSource = trimmed.startsWith('[') ? 'json-array' : trimmed.startsWith('{') ? 'json-object' : 'json-value';
       const jsonResult = parseJson(rawInput);
       for (const d of jsonResult.diagnostics) diagnostics.push(d);
       if (jsonResult.records === null) return { cism: null, diagnostics };
@@ -88,7 +89,7 @@ function infer(input, config) {
       diagnostics.push({ level: 'info', code: DIAG.EMPTY_INPUT, message: 'Zero records: input produced no inferrable records' });
     }
 
-    const rootNode = inferSchema(sampled, mergedConfig);
+    const rootNode = inferRoot(sampled, mergedConfig);
     if (rootNode && Array.isArray(rootNode.diagnostics)) {
       for (const d of rootNode.diagnostics) diagnostics.push(d);
     }

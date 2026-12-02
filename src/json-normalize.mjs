@@ -23,29 +23,17 @@ export function isInteger(v) {
 }
 
 /**
- * Normalize a parsed JSON value to Array<Record<string, unknown>> per §7.2.
+ * Normalize a parsed JSON value to the list of root values per §7.2 (C-023).
  * - Single object → [object]
- * - Array of objects → used directly
- * - Array of primitives → each wrapped {_value: v}
- * - Nested structures preserved for inference engine
+ * - Array → its elements, unchanged (objects, primitives, nulls, arrays alike)
+ * - Scalar (only reachable with format "json") → [scalar]
+ * Values are never wrapped: a root array of non-objects is inferred directly (§9.1).
  * @param {unknown} parsed
- * @returns {Array<Record<string, unknown>>}
+ * @returns {unknown[]}
  */
 export function normalizeJsonValue(parsed) {
-  if (Array.isArray(parsed)) {
-    if (parsed.length === 0) return [];
-    const allPlainObjects = parsed.every(
-      el => el !== null && typeof el === 'object' && !Array.isArray(el)
-    );
-    if (allPlainObjects) return parsed;
-    return parsed.map(el =>
-      (el !== null && typeof el === 'object' && !Array.isArray(el))
-        ? el
-        : { _value: el }
-    );
-  }
-  if (parsed !== null && typeof parsed === 'object') return [parsed];
-  return [{ _value: parsed }];
+  if (Array.isArray(parsed)) return parsed;
+  return [parsed];
 }
 
 /**

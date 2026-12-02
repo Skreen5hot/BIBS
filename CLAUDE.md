@@ -1,7 +1,7 @@
 # For agents working here
 
 BIBSS is a deterministic structural inference engine (CSV/JSON → CISM → JSON Schema). The spec,
-`BIBSS-V1.4-SPEC.md`, is the authority for behaviour. Run `node test/run.mjs` before committing.
+`BIBSS-V1.5-SPEC.md`, is the authority for behaviour. Run `node test/run.mjs` before committing.
 
 ## Communications (other teams write to us)
 

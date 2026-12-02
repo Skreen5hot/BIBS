@@ -14,6 +14,7 @@
 //   nested Rule 3 — a mixed-kind property inside an array of objects collapsed to {type:"null"}
 //   widened primitives — [{"a":1},{"a":"x"}] gave {"type":"string"}, rejecting 1 (C-021)
 //   uneven null counting — object nodes excluded nulls from occurrences, arrays did not (C-022)
+//   root arrays of non-objects — [1,2,3] was wrapped as {_value} records the schema then required (C-023)
 import { assert, assertEqual } from './_assert.mjs';
 import { BIBSS } from '../src/bibss.mjs';
 
@@ -185,6 +186,36 @@ checkSound('[{"v":[1,{"a":2},null,[true]]},{"v":null}]', 'nullable array of thre
   assert(a?.occurrences === 3 && a?.nullCount === 1, 'C-022 array: occurrences 3, nullCount 1');
 }
 
+// ── C-023: a root array of non-objects is inferred directly, never wrapped ───
+// Regression: BIBS-NSC-2026-12-02-root-array-of-values / NSC-BIBS-2026-12-02-root-array-answer
+{
+  const r = checkSound('[1,2,3]', 'root array of integers');
+  assertEqual(r?.schema.items, { type: 'integer' }, 'C-023 [1,2,3] → items integer');
+  assert(r?.cism.root.kind === 'primitive' && r?.cism.root.id === '#', 'C-023 root is a primitive node at #');
+}
+{
+  const r = checkSound('[{"a":1},5]', 'root array of object and integer');
+  assert(r?.cism.root.kind === 'union' && r?.schema.items.oneOf?.length === 2, 'C-023 mixed root → union');
+}
+{
+  const r = checkSound('[{"_value":"x"},5]', 'real _value key beside a primitive');
+  const obj = r?.schema.items.oneOf?.[1];
+  assertEqual(obj?.properties?._value, { type: 'string' }, 'C-023 a real _value key is not merged with wrapped values');
+}
+{
+  const r = checkSound('[null,{"a":1}]', 'root array of null and object');
+  assert(r?.cism.root.kind === 'object' && r?.cism.root.nullCount === 1, 'C-023 null + object root → nullable object');
+}
+checkSound('[[1],[2,"x"]]', 'root array of arrays');
+checkSound('[null,null]', 'root array of nulls');
+checkSound('[true,1,2.5,"s",null,[{}],{"k":[]}]', 'root array of every kind');
+{
+  const r = BIBSS.infer('5', { format: 'json' });
+  const s = r.cism && BIBSS.project(r.cism, 'jsonschema');
+  assert(r.cism?.inputSource === 'json-value', 'C-023 scalar root (format json) → inputSource json-value');
+  assert(s?.type === 'integer' && validate(s, 5).length === 0, 'C-023 scalar root schema accepts the scalar');
+}
+
 // ── Seeded random corpus (deterministic: mulberry32) ─────────────────────────
 function mulberry32(seed) {
   return () => {
@@ -235,4 +266,22 @@ function randomValue(rnd, depth) {
   }
   assert(unsound === 0, `soundness corpus: ${unsound} of 300 seeded inputs fail their own schema`);
   assert(miscounted === 0, `counts corpus: ${miscounted} of 300 seeded inputs have inconsistent counts`);
+}
+// Root arrays of any values (C-023): seeds 301–450 put random values, not records, at the root.
+{
+  let unsound = 0, miscounted = 0, nonRecordRoots = 0;
+  for (let seed = 301; seed <= 450; seed++) {
+    const rnd = mulberry32(seed);
+    const values = Array.from({ length: 1 + Math.floor(rnd() * 8) }, () => randomValue(rnd, 3));
+    if (!values.every(v => v !== null && typeof v === 'object' && !Array.isArray(v))) nonRecordRoots++;
+    const json = JSON.stringify(values);
+    const { cism } = BIBSS.infer(json);
+    const errs = cism ? validate(BIBSS.project(cism, 'jsonschema'), values) : ['no CISM'];
+    const countErrs = cism ? checkCounts(cism.root) : [];
+    if (errs.length && ++unsound <= 3) assert(false, `root soundness seed ${seed}: ${errs.slice(0, 2).join('; ')} — input ${json.slice(0, 120)}`);
+    if (countErrs.length && ++miscounted <= 3) assert(false, `root counts seed ${seed}: ${countErrs.slice(0, 2).join('; ')} — input ${json.slice(0, 120)}`);
+  }
+  assert(unsound === 0, `root-values corpus: ${unsound} of 150 seeded inputs fail their own schema`);
+  assert(miscounted === 0, `root-values corpus: ${miscounted} of 150 seeded inputs have inconsistent counts`);
+  assert(nonRecordRoots >= 100, `root-values corpus: only ${nonRecordRoots} of 150 roots hold non-objects`);
 }

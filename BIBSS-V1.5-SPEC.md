@@ -1,15 +1,23 @@
 # Brain-in-the-Box Schema Service (BIBSS)
 
-## Technical Specification — Version 1.4
+## Technical Specification — Version 1.5
 
 **Status:** Draft  
 **Author:** Aaron  
 **Date:** 2026-12-02 (v1.3: 2026-02-28)  
 **FNSR Component:** Structural Inference Layer  
 **Edge-Canonical Compliance:** Full  
-**Supersedes:** BIBSS v1.3
+**Supersedes:** BIBSS v1.4
 
 ---
+
+## Changelog from v1.4 (v1.5, 2026-12-02)
+
+Decided with the NSC Validator team (`BIBS-NSC-2026-12-02-root-array-of-values`, answered by `NSC-BIBS-2026-12-02-root-array-answer`, which recommended this option). The CISM root may now be any node kind, so `version` becomes `"1.5"` (§18.1).
+
+| ID | Section(s) | Severity | Change |
+|---|---|---|---|
+| C-023 | 6.2, 7.2, 8.6, 9.1, 11.1, 17.2, 18 | **High** | A root JSON array whose elements are not all objects is inferred directly, by the §8.5 rules that already apply to arrays inside records. `[1,2,3]` gives a root `primitive` node and `items: {"type": "integer"}`; `[{"a": 1}, 5]` gives a root `union`. v1.4 wrapped each non-object as `{ "_value": v }`, so the schema described objects that were not in the input, and a record's real `_value` key was merged with the wrapped values. The wrapping is removed. The CISM root is an `object` node exactly when every root value is an object (CSV rows, a JSON object, an array of objects, or `[]`), and output for those inputs is unchanged. A scalar root, reachable only with `format: "json"`, is inferred as a single value. §8.6 now states the behavior for `[]` that implementations already had. |
 
 ## Changelog from v1.3 (v1.4, 2026-12-02)
 
@@ -75,6 +83,7 @@ Clarifications and conformance fixes. No change to inference behavior or to the 
 | v1.3.2 | C-020 | 17.3, 21, 22.6 | Medium | Invariant 3 (soundness) required; primitive-widening gap documented |
 | v1.4 | C-021 | 11.1, 17.3, 22.6 | High | JSON Schema lists every observed primitive kind; invariant 3 holds strictly |
 | v1.4 | C-022 | 9.1, 9.3, 9.4, 17.3, 18 | High | `occurrences` counts nulls for every kind; `nullCount` and `nullable` on every node; CISM 1.4 |
+| v1.5 | C-023 | 6.2, 7.2, 8.6, 9.1, 11.1, 17.2, 18 | High | Root arrays of non-objects inferred directly; `_value` wrapping removed; root may be any node kind; CISM 1.5 |
 
 ---
 
@@ -206,7 +215,8 @@ Each stage is a pure function. The pipeline is: `Input → Parse → Normalize �
 - Accepted root types:
   - Single object (`{}`)
   - Array of objects (`[{}, {}]`)
-  - Array of heterogeneous values (`[1, "a", {}]`)
+  - Array of heterogeneous values (`[1, "a", {}]`), inferred directly (§7.2, C-023)
+  - A scalar (`5`, `"a"`), only when `format: "json"` is given, since detection (§6.3) treats it as CSV
 - Nested structures: Fully supported to arbitrary depth.
 - Maximum recommended size: 10MB (same guardrail as CSV).
 
@@ -280,10 +290,15 @@ This pass is the only point in the CSV pipeline where types are inferred. Every 
 
 ### 7.2 JSON Normalization
 
-- Single object → wrapped in array: `[object]`.
-- Array of objects → used directly.
-- Array of primitives → each primitive wrapped: `[{ _value: primitive }]`.
+Normalization produces the list of **root values**:
+
+- Single object → `[object]`.
+- Array → its elements, unchanged, whatever their kinds.
+- Scalar (only with `format: "json"`) → `[scalar]`.
+- Values are **never wrapped** (C-023). v1.4 wrapped each non-object element as `{ _value: element }`; that is removed.
 - Nested objects and arrays are **not flattened**. They are preserved for recursive traversal by the inference engine.
+
+When every root value is an object, the values are the records and the root is their merged object node (§8.1, §8.5.3). Otherwise the root is the node that the §8.5 array rules give for the root values, exactly as for an array nested in a record (§9.1).
 
 JSON values arrive pre-typed from `JSON.parse`. No type narrowing is applied to JSON input; the JavaScript runtime's type assignments are accepted as-is (subject to the precision limitation documented in Section 6.2).
 
@@ -516,7 +531,7 @@ The v1.0 union explosion (2^P members for P optional properties) is structurally
 | Input condition | Behavior |
 |---|---|
 | Empty CSV (header only, no rows) | CISM with object node, all properties typed `string` (CSV default), all optional. `N=0`, so required-field guard applies. `typeDistribution` is `{}` for all properties. |
-| Empty JSON array (`[]`) | CISM with array node, `itemType: null` |
+| Empty JSON array (`[]`) | No records: CISM with an object root node, no properties, `occurrences: 0`. JSON Schema `{ "type": "array", "items": { "type": "object", ... } }`, which accepts `[]`. Diagnostic `BIBSS-007`. (v1.4 stated an array node with `itemType: null`; implementations produced this object node, which C-023 now specifies.) |
 | Empty JSON object (`{}`) | CISM with object node, no properties |
 | All values null for a property | Property typed as `null`, `nullable: true`. `typeDistribution: { "null": N }`. |
 | Single record | All present properties marked required (at threshold 1.0). N=1, occurrences=1. |
@@ -532,10 +547,13 @@ The CISM is the sole internal representation. All outputs are projections of thi
 
 ```typescript
 interface CISMRoot {
-  version: "1.3"
+  version: "1.5"
   generatedAt: string          // ISO 8601 timestamp of generation (excluded from the determinism contract, §2.1)
   config: InferConfig          // The configuration used to produce this CISM
-  root: SchemaNode
+  root: SchemaNode             // id "#". Describes one root value (C-023): an "object" node
+                               // when every root value is an object (the records); otherwise
+                               // whatever §8.5 gives for the root values: "primitive", "array",
+                               // "union", or an "object" with nullCount > 0.
   nodeIndex: Map<string, SchemaNode>  // All nodes indexed by ID (omitted from serialization)
 }
 
@@ -733,6 +751,9 @@ In v1.3, all schemas are **inlined**. No `$ref` or `$defs` are emitted. This is 
 - If the input was CSV → root is `{ "type": "array", "items": {...} }`.
 - If the input was a JSON array → root is `{ "type": "array", "items": {...} }`.
 - If the input was a single JSON object → root is `{ "type": "object", ... }`.
+- If the input was a JSON scalar (only with `format: "json"`) → root is the scalar's own schema, e.g. `{ "type": "integer" }`.
+
+For CSV and JSON arrays, `items` is the projection of the CISM root, whatever its kind (C-023): `[1, 2, 3]` gives `{ "type": "array", "items": { "type": "integer" } }`.
 
 #### Schema Metadata
 
@@ -964,6 +985,7 @@ Serialized CISM output must be byte-identical across invocations, excluding `gen
 | Sampling | Input at exactly sampleSize, sampleSize+1, 10× sampleSize |
 | JSON Schema output | Validate emitted schema against JSON Schema Draft 2020-12 meta-schema |
 | Large integers | JSON with value `9007199254740993` triggers `BIBSS-009` |
+| Root arrays of values (C-023) | `[1,2,3]` → root primitive, `items: {"type": "integer"}`. `[{"a":1},5]` → root union. `[{"_value":"x"},5]` → the real `_value` key stays a property of the object member. `[null,{"a":1}]` → root object with `nullCount: 1`. Each input validates against its own schema. |
 
 ### 17.3 Property-Based Invariants
 
@@ -991,7 +1013,9 @@ The `CISMRoot.version` field is a string following semantic versioning: `"major.
 - **Major** increments when the CISM structure changes in backward-incompatible ways (fields removed, semantics changed).
 - **Minor** increments when fields are added or optional semantics are extended.
 
-v1.4 is the current release. It adds `nullCount` to every node and makes `nullable` present on every node. One count changes meaning: an **object** node's `occurrences` now includes the nulls observed at its position (v1.3 implementations excluded them). A consumer that derived an object's null count as edge `occurrences` minus node `occurrences` should read `nullCount` instead. The non-null population is `occurrences − nullCount`, which is also every child edge's `totalPopulation`.
+v1.5 is the current release. The CISM root may now be any node kind (C-023). It is an `object` node exactly when every root value is an object, so consumers of CSV, JSON objects and arrays of objects see no change. A consumer that also accepts root arrays of values should check `root.kind` before reading `root.properties`.
+
+v1.4 added `nullCount` to every node and made `nullable` present on every node. One count changed meaning: an **object** node's `occurrences` includes the nulls observed at its position (v1.3 implementations excluded them). A consumer that derived an object's null count as edge `occurrences` minus node `occurrences` should read `nullCount` instead. The non-null population is `occurrences − nullCount`, which is also every child edge's `totalPopulation`.
 
 v1.3 was backward-compatible with v1.0–v1.2 consumers (the `typeDistribution` field is additive; the `version` field distinguishes behavior).
 
@@ -1001,18 +1025,19 @@ Any tool that consumes CISM v1.x must be able to consume any CISM v1.y where y �
 
 ### 18.3 Behavioral Changes Across Versions
 
-| Behavior | v1.0 | v1.1 | v1.2 | v1.3 | v1.4 |
-|---|---|---|---|---|---|
-| CSV boolean matching | Papa Parse heuristic | Case-sensitive (`"true"` only) | No change | **Case-insensitive** (`"True"`, `"TRUE"`, etc.) | No change |
-| CSV scientific notation | Papa Parse heuristic | Narrowed to number | No change | **Remains string** (removed) | No change |
-| Array: objects with optional props | Union of shape signatures (2^P explosion) | Property-merge (single object) | No change | No change | No change |
-| Array: mixed primitives | Not clearly specified | Ambiguous | Widened via lattice, never union | No change | No change in the CISM |
-| Node IDs | Dot-delimited | RFC 6901 JSON Pointer | No change | No change | No change |
-| Union member bound | Unbounded | Bounded ≤7 | Formally bounded at 3 | No change | No change |
-| Type distribution | Not available | Not available | Not available | **`typeDistribution` on all primitive nodes** | No change |
-| Null counts | Not available | Not available | Not available | Undefined; objects excluded nulls from `occurrences` | **`nullCount` on every node; `occurrences` includes nulls for every kind** |
-| JSON Schema: mixed primitives | Lattice type | Lattice type | Lattice type | Lattice type (rejects narrower values) | **Every observed kind** |
-| JSON Schema: nullable object / array | Not mapped | Not mapped | Not mapped | Mapped from v1.3.2 | No change |
+| Behavior | v1.0 | v1.1 | v1.2 | v1.3 | v1.4 | v1.5 |
+|---|---|---|---|---|---|---|
+| CSV boolean matching | Papa Parse heuristic | Case-sensitive (`"true"` only) | No change | **Case-insensitive** (`"True"`, `"TRUE"`, etc.) | No change | No change |
+| CSV scientific notation | Papa Parse heuristic | Narrowed to number | No change | **Remains string** (removed) | No change | No change |
+| Array: objects with optional props | Union of shape signatures (2^P explosion) | Property-merge (single object) | No change | No change | No change | No change |
+| Array: mixed primitives | Not clearly specified | Ambiguous | Widened via lattice, never union | No change | No change in the CISM | No change |
+| Node IDs | Dot-delimited | RFC 6901 JSON Pointer | No change | No change | No change | No change |
+| Union member bound | Unbounded | Bounded ≤7 | Formally bounded at 3 | No change | No change | No change |
+| Type distribution | Not available | Not available | Not available | **`typeDistribution` on all primitive nodes** | No change | No change |
+| Null counts | Not available | Not available | Not available | Undefined; objects excluded nulls from `occurrences` | **`nullCount` on every node; `occurrences` includes nulls for every kind** | No change |
+| JSON Schema: mixed primitives | Lattice type | Lattice type | Lattice type | Lattice type (rejects narrower values) | **Every observed kind** | No change |
+| JSON Schema: nullable object / array | Not mapped | Not mapped | Not mapped | Mapped from v1.3.2 | No change | No change |
+| JSON root array of non-objects | Not recorded | Not recorded | Not recorded | Each value wrapped as `{ _value }` | No change | **Inferred directly; root may be any node kind** |
 
 ---
 
@@ -1229,7 +1254,7 @@ Serialized CISM:
 
 ```json
 {
-  "version": "1.4",
+  "version": "1.5",
   "generatedAt": "2026-02-28T12:00:00.000Z",
   "config": {
     "requiredThreshold": 1.0,

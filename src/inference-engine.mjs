@@ -52,6 +52,25 @@ function buildInferValue(config, diagnostics) {
   return inferValue;
 }
 
+/**
+ * Infer the CISM root from the root values (§9.1, C-023).
+ * When every value is an object (CSV rows, a JSON object, an array of objects, or an empty
+ * array) the root is the merged record object, as in v1.4. Otherwise the root is the node the
+ * §8.5 rules give for those values, exactly as for an array nested in a record: a primitive,
+ * array, union, or nullable object node.
+ * @param {unknown[]} values
+ * @param {object} [config]
+ * @returns {import('./types.mjs').SchemaNode & {diagnostics: object[]}}
+ */
+export function inferRoot(values, config) {
+  config = config ?? DEFAULT_CONFIG;
+  const isRecord = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (values.every(isRecord)) return inferSchema(values, config);
+  const diagnostics = [];
+  const node = buildInferValue(config, diagnostics)(values, rootId());
+  return { ...node, diagnostics };
+}
+
 export function inferSchema(records, config, parentId) {
   config   = config   ?? DEFAULT_CONFIG;
   parentId = parentId ?? rootId();

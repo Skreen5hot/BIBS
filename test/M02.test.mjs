@@ -1,6 +1,6 @@
 // M02 test suite
 // Spec coverage: §6.2 (JSON input spec + precision limitation / BIBSS-009), §6.3 (format detection heuristic + override), §7.2 (JSON normalization), §7.3 (integer detection)
-import { assert } from './_assert.mjs';
+import { assert, assertEqual } from './_assert.mjs';
 import { detectFormat, isInteger, normalizeJsonValue, parseJson } from '../src/json-normalize.mjs';
 
 // ── §6.3  Format detection heuristic ─────────────────────────────────────────
@@ -49,14 +49,13 @@ const directArr = normalizeJsonValue(arrOfObjs);
 assert(directArr === arrOfObjs,               '§7.2: array of objects → same reference');
 assert(directArr.length === 2,                '§7.2: array of objects length unchanged');
 
-// Array of primitives → each wrapped {_value: v}
-const primResult = normalizeJsonValue([1, 'a', null, true]);
-assert(Array.isArray(primResult),             '§7.2: array of primitives → array');
-assert(primResult.length === 4,               '§7.2: primitives array length preserved');
-assert(primResult[0]._value === 1,            '§7.2: integer primitive wrapped as _value');
-assert(primResult[1]._value === 'a',          '§7.2: string primitive wrapped as _value');
-assert(primResult[2]._value === null,         '§7.2: null primitive wrapped as _value');
-assert(primResult[3]._value === true,         '§7.2: boolean primitive wrapped as _value');
+// Array of non-objects → elements unchanged, never wrapped (C-023)
+const primInput  = [1, 'a', null, true, [2]];
+const primResult = normalizeJsonValue(primInput);
+assert(primResult === primInput,              'C-023 §7.2: array of values → same reference, not wrapped');
+assert(primResult.every(v => v === null || typeof v !== 'object' || Array.isArray(v)),
+                                              'C-023 §7.2: no element became a { _value } record');
+assertEqual(normalizeJsonValue(5), [5],       'C-023 §7.2: scalar root → [scalar], not wrapped');
 
 // Nested structures preserved for inference engine
 const nested = { outer: { inner: [1, 2, 3] } };
@@ -115,12 +114,9 @@ const ro2 = parseJson('[{"a":1},{"a":2}]');
 assert(ro2.records.length === 2,      '§6.2: array of objects → 2 records');
 assert(ro2.records[0].a === 1,        '§6.2: array of objects record[0] field correct');
 
-// Array of primitives
+// Array of primitives (C-023: values, not wrapped records)
 const ro3 = parseJson('[1,"hello",null]');
-assert(ro3.records.length === 3,            '§6.2: array of primitives → 3 wrapped records');
-assert(ro3.records[0]._value === 1,         '§6.2: primitive[0] _value = 1');
-assert(ro3.records[1]._value === 'hello',   '§6.2: primitive[1] _value = hello');
-assert(ro3.records[2]._value === null,      '§6.2: primitive[2] _value = null');
+assertEqual(ro3.records, [1, 'hello', null], 'C-023 §6.2: array of primitives → its values, unwrapped');
 
 // §7.3 integer detection on parseJson results
 const ro4 = parseJson('{"count":5,"ratio":3.14,"flag":true}');

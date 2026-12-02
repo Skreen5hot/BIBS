@@ -3,8 +3,8 @@
  * Covers §8.2 (Primitive), §9.1 (CISM structures), §12.1 (diagnostic codes), §13 (InferConfig).
  */
 
-/** @type {"1.4"} CISM version constant (§9.1). */
-export const CISM_VERSION = "1.4";
+/** @type {"1.5"} CISM version constant (§9.1). */
+export const CISM_VERSION = "1.5";
 
 /**
  * Primitive type enumeration (§8.2).
@@ -42,7 +42,7 @@ export const DIAG = Object.freeze({
 
 /**
  * @typedef {Object} CISMRoot
- * @property {"1.4"} version
+ * @property {"1.5"} version
  * @property {string} generatedAt  ISO 8601 timestamp
  * @property {InferConfig} config
  * @property {SchemaNode} root
