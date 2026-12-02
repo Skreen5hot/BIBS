@@ -7,6 +7,9 @@
 import { foldResolve, isInteger } from "./primitive-resolve.mjs";
 import { mergeObjectArray } from "./property-merge.mjs";
 import { arrayItemId } from "./ids.mjs";
+// Circular with cross-kind-union.mjs (it imports this module); safe because each side
+// calls the other only at run time, never while the modules are being evaluated.
+import { buildCrossKindUnion } from "./cross-kind-union.mjs";
 import { DIAG } from "./types.mjs";
 
 /**
@@ -109,16 +112,9 @@ export function inferArrayItemType(elements, nodeId, requiredThreshold, diagnost
   if (kind === "object") {
     const inferValue = (values, childNodeId) => {
       const node = inferArrayItemType(values, childNodeId, requiredThreshold, diagnostics);
-      if (node !== null) return node;
-      // Rule 3 in nested context: M08 not yet available; return null-type placeholder
-      return {
-        id: childNodeId,
-        kind: "primitive",
-        primitiveType: "null",
-        nullable: true,
-        occurrences: values.length,
-        typeDistribution: {},
-      };
+      if (node !== null || values.length === 0) return node;
+      // Rule 3 in a nested context: the property spans several composite kinds → union.
+      return buildCrossKindUnion(values, childNodeId, requiredThreshold, diagnostics);
     };
 
     const merged = mergeObjectArray(nonNulls, nodeId, requiredThreshold, inferValue);
@@ -129,7 +125,11 @@ export function inferArrayItemType(elements, nodeId, requiredThreshold, diagnost
   // kind === "array": recurse, collecting inner elements across all sub-arrays (§8.5.2 Rule 2)
   const innerElements = nonNulls.flatMap(sub => sub);
   const itemId = arrayItemId(nodeId);
-  const innerItemType = inferArrayItemType(innerElements, itemId, requiredThreshold, diagnostics);
+  let innerItemType = inferArrayItemType(innerElements, itemId, requiredThreshold, diagnostics);
+  if (innerItemType === null && innerElements.length > 0) {
+    // Rule 3 among the inner elements → union, as at the top level.
+    innerItemType = buildCrossKindUnion(innerElements, itemId, requiredThreshold, diagnostics);
+  }
 
   return {
     id: nodeId,

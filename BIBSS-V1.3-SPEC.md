@@ -11,6 +11,15 @@
 
 ---
 
+## Changelog v1.3.2 (amendment, 2026-12-02)
+
+A JSON Schema adapter fix, raised by the NSC Validator team (`NSC-BIBS-2026-12-02-jsonschema-drops-nullable-objects`). No change to inference behavior or to the CISM shape; `version` remains `"1.3"`. JSON Schema output changes only for `object` and `array` nodes with `nullable: true`.
+
+| ID | Section(s) | Severity | Change |
+|---|---|---|---|
+| C-019 | 11.1 | **High** | Added `object (nullable)` and `array (nullable)` mapping rows. v1.3.1 mapped `nullable` only for `primitive` and `union` nodes, so a field that was sometimes an object (or array) and sometimes `null` produced a schema that rejected its own input. Non-nullable objects and arrays are emitted exactly as before. |
+| C-020 | 17.3, 21, 22.6 | **Medium** | §17.3 invariant 3 (the input validates against its own schema) is now a required test, scoped to JSON input at the default `requiredThreshold` with no sampling. It holds structurally; for mixed primitive values it holds only up to lattice widening, documented as Known Limitation §22.6. |
+
 ## Changelog v1.3.1 (amendment, 2026-10-27)
 
 Clarifications and conformance fixes. No change to inference behavior or to the CISM shape; `version` remains `"1.3"`.
@@ -53,6 +62,8 @@ Clarifications and conformance fixes. No change to inference behavior or to the 
 | v1.3.1 | C-016 | 2.1, 9.1, 9.3, 17.1 | High | Determinism contract excludes `generatedAt` |
 | v1.3.1 | C-017 | 11.1 | Medium | `$id` = SHA-256 of first 1024 input bytes |
 | v1.3.1 | C-018 | 12, 13 | Minor | Typed-array input; size warning in UTF-8 bytes |
+| v1.3.2 | C-019 | 11.1 | High | Nullable `object` / `array` nodes admit `null` in JSON Schema |
+| v1.3.2 | C-020 | 17.3, 21, 22.6 | Medium | Invariant 3 (soundness) required; primitive-widening gap documented |
 
 ---
 
@@ -685,7 +696,9 @@ Output adapters are pure functions: `(cism: CISMRoot) → OutputFormat`. They ma
 | CISM Kind | JSON Schema |
 |---|---|
 | `object` | `{ "type": "object", "properties": {...}, "required": [...] }` |
+| `object (nullable)` | `{ "type": ["object", "null"], "properties": {...}, "required": [...] }` |
 | `array` | `{ "type": "array", "items": {...} }` |
+| `array (nullable)` | `{ "type": ["array", "null"], "items": {...} }` |
 | `primitive` | `{ "type": "<primitiveType>" }` |
 | `primitive (nullable)` | `{ "type": ["<primitiveType>", "null"] }` |
 | `union` | `{ "oneOf": [...members] }` |
@@ -936,13 +949,15 @@ Serialized CISM output must be byte-identical across invocations, excluding `gen
 | JSON Schema output | Validate emitted schema against JSON Schema Draft 2020-12 meta-schema |
 | Large integers | JSON with value `9007199254740993` triggers `BIBSS-009` |
 
-### 17.3 Property-Based Invariants (Recommended)
+### 17.3 Property-Based Invariants
+
+Invariant 3 is **required** (C-020): every build must pass a test of it over a fixed regression set and a seeded, deterministic corpus. The others are recommended.
 
 For any valid input `I` and config `C`:
 
 1. `infer(I, C)` terminates.
 2. If `infer(I, C).cism` is non-null, `project(cism, "jsonschema")` produces valid Draft 2020-12.
-3. The original input validates against the emitted JSON Schema (the schema is a sound overapproximation).
+3. The original input validates against the emitted JSON Schema (the schema is a sound overapproximation). **Scope (C-020):** JSON input, `requiredThreshold` 1.0, and no sampling applied — a lower threshold marks partly present fields as required, and sampling may omit records the schema then rejects. Within that scope the invariant holds strictly for objects, arrays, unions, nullability and required fields; for primitive values it holds up to lattice widening (§22.6).
 4. **No CISM produced by `infer()` contains a `union` node where all members have `kind: "object"`.** (Property-merge invariant from v1.1.)
 5. **No CISM produced by `infer()` contains a `union` node where all members have `kind: "primitive"`.** (Lattice-widening invariant from v1.2.)
 6. **Every `union` node has at most 3 members.** (Composite-kind bound from v1.2.)
@@ -1104,6 +1119,7 @@ BIBSS v1.3 is complete when:
 8. The property-merge invariant (Section 17.3, item 4) holds for all test inputs.
 9. The lattice-widening invariant (Section 17.3, item 5) holds for all test inputs.
 10. The union-bound invariant (Section 17.3, item 6) holds for all test inputs.
+10a. The soundness invariant (Section 17.3, item 3) holds, within its stated scope, for all test inputs (C-020).
 11. The distribution completeness invariant (Section 17.3, item 7) holds for all test inputs.
 12. CSV type narrowing follows Section 7.1.3 exactly, with no reliance on Papa Parse `dynamicTyping`.
 13. Node IDs conform to RFC 6901 and pass collision tests.
@@ -1137,6 +1153,12 @@ JavaScript engines impose a call stack limit (typically 10,000–25,000 frames d
 ### 22.5 Scientific Notation in CSV
 
 BIBSS v1.3 does not narrow scientific notation strings (e.g., `"1e5"`, `"2.5E+3"`) to numeric types. These remain strings. Callers that need scientific notation parsed should convert these values to decimal notation before passing input to BIBSS. This is a deliberate design choice to avoid ambiguity with spreadsheet cell references in exported CSV data.
+
+### 22.6 Widened Primitives Are Narrower in JSON Schema
+
+The lattice (§8.3) resolves mixed primitives to the widest observed type: `boolean + integer → integer`, `number + string → string`. JSON Schema's types are not a lattice: `"integer"` rejects `true`, and `"string"` rejects `1`. So when one property (or one array's elements) mixes primitive kinds, the emitted schema rejects the narrower values in the input it was inferred from. For example, `[{"a": 1}, {"a": "x"}]` yields `"a": { "type": "string" }`, which rejects `1`.
+
+This is why §17.3 invariant 3 holds for primitives only up to widening. The CISM is not affected: `typeDistribution` records every kind observed. A JSON Schema adapter that wants a strictly sound schema can emit the observed kinds from `typeDistribution` (e.g. `"type": ["integer", "string"]`) instead of the lattice's `primitiveType`. Whether the built-in adapter should do so is an open decision; v1.3.2 does not change it.
 
 ---
 

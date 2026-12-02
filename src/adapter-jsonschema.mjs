@@ -46,6 +46,11 @@ function mapPrimitive(node) {
   return { type: node.primitiveType };
 }
 
+// §11.1 (C-019): a nullable object or array also admits null, exactly as a nullable primitive does.
+function nullableType(kind, nullable) {
+  return nullable ? [kind, 'null'] : kind;
+}
+
 function mapObject(node) {
   const properties = {};
   const required   = [];
@@ -53,11 +58,11 @@ function mapObject(node) {
     properties[edge.name] = mapNode(edge.target);
     if (edge.required) required.push(edge.name);
   }
-  return { type: 'object', properties, required };
+  return { type: nullableType('object', node.nullable), properties, required };
 }
 
 function mapArray(node) {
-  const schema = { type: 'array' };
+  const schema = { type: nullableType('array', node.nullable) };
   if (node.itemType != null) schema.items = mapNode(node.itemType);
   return schema;
 }

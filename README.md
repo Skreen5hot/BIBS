@@ -11,7 +11,7 @@ a scale test of that loop. **All 15 planned modules are built** — the leaf mod
 JSON/CSV normalization + narrowing, the §8 inference primitives: lattice widening, property-merge,
 array inference, cross-kind union, type-distribution; sampling; the adapter registry) **and the
 integration tail**: the composing inference engine (M10), the JSON-Schema / CISM output adapters
-(M13/M14), and the public `infer()` API (M15) — with **928 passing test assertions**
+(M13/M14), and the public `infer()` API (M15) — with **983 passing test assertions**
 (`node test/run.mjs`).
 
 ```js
